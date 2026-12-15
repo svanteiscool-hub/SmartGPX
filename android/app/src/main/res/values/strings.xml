@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SmartGPX</string>
+    <string name="title_activity_main">SmartGPX</string>
+    <string name="package_name">com.smartgpx.app</string>
+    <string name="custom_url_scheme">com.smartgpx.app</string>
+</resources>

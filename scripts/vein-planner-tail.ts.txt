@@ -1,0 +1,610 @@
+function veinPointsFromArcs(graph: RoadGraph, veinArcs: number[]): LatLon[] {
+  const points: LatLon[] = [];
+  for (let i = 0; i < veinArcs.length; i++) {
+    const pts = graph.arcPoints(veinArcs[i]);
+    if (i === 0) points.push(...pts);
+    else points.push(...pts.slice(1));
+  }
+  return points;
+}
+
+function scoreVeinTour(
+  graph: RoadGraph,
+  tour: DoubleCoverTour,
+  selectedPieces: number[],
+  style: PlanStyle,
+  veinArcs: number[],
+): number {
+  const leave = unfinishedSectionLeavePenalty(
+    tour.arcs,
+    clusterSections(graph, selectedPieces),
+    selectedPieces,
+  );
+  const repeats = repeatMeters(graph, tour.arcs);
+  const veinLen = veinArcs.reduce((s, a) => s + graph.pieces[arcPiece(a)].lengthM, 0);
+
+  if (style === 'simple') {
+    // Long clear spine + finish areas; ignore drive time.
+    return leave * 50000 - veinLen * 2 + tour.uTurns * 200;
+  }
+  if (style === 'fast') {
+    return tour.lengthM + leave * 300 + repeats * 0.25;
+  }
+  // Auto: finish sections, keep green (few repeats), reasonable length, solid spine.
+  return leave * 12000 + repeats * 14 + tour.lengthM + tour.uTurns * 120 - veinLen * 0.15;
+}
+
+function pickVeinVariant(
+  scored: Array<{ tour: DoubleCoverTour; score: number; veinKey: string }>,
+  explore: TourExploreOptions | undefined,
+): DoubleCoverTour | null {
+  if (scored.length === 0) return null;
+  scored.sort((a, b) => a.score - b.score);
+
+  const distinct: typeof scored = [];
+  const seen = new Set<string>();
+  for (const row of scored) {
+    if (seen.has(row.veinKey)) continue;
+    seen.add(row.veinKey);
+    distinct.push(row);
+  }
+
+  const version = Math.max(0, explore?.version ?? 0);
+  const avoid = explore?.avoidSignature;
+  let pool = distinct;
+  if (avoid) {
+    const filtered = distinct.filter((row) => row.veinKey !== avoid);
+    if (filtered.length > 0) pool = filtered;
+  }
+  return pool[version % pool.length]!.tour;
+}
+
+function resolveStartNode(
+  graph: RoadGraph,
+  pieces: number[],
+  requestedStartNode?: number | null,
+): number {
+  const firstPiece = graph.pieces[pieces[0]];
+  const ok =
+    requestedStartNode != null &&
+    pieces.some((index) => {
+      const piece = graph.pieces[index];
+      return piece.fromNode === requestedStartNode || piece.toNode === requestedStartNode;
+    });
+  if (ok) return requestedStartNode!;
+  if (firstPiece.oneway === 1) return firstPiece.fromNode;
+  if (firstPiece.oneway === -1) return firstPiece.toNode;
+  return firstPiece.fromNode;
+}
+
+/** BFS path on the selected street subgraph only. */
+function pathOnSelected(
+  graph: RoadGraph,
+  pieceSet: ReadonlySet<number>,
+  startNode: number,
+  endNode: number,
+): number[] | null {
+  if (startNode === endNode) return [];
+  const prev = new Map<number, { node: number; arc: number }>();
+  const queue = [startNode];
+  const seen = new Set<number>([startNode]);
+
+  while (queue.length > 0) {
+    const node = queue.shift()!;
+    for (const arc of legalOutgoing(graph, node)) {
+      const pieceIndex = arcPiece(arc);
+      if (!pieceSet.has(pieceIndex)) continue;
+      const next = graph.arcEnd(arc);
+      if (seen.has(next)) continue;
+      seen.add(next);
+      prev.set(next, { node, arc });
+      if (next === endNode) {
+        const arcs: number[] = [];
+        let cur = endNode;
+        while (cur !== startNode) {
+          const step = prev.get(cur)!;
+          arcs.push(step.arc);
+          cur = step.node;
+        }
+        arcs.reverse();
+        return arcs;
+      }
+      queue.push(next);
+    }
+  }
+  return null;
+}
+
+function distancesOnSelected(
+  graph: RoadGraph,
+  pieceSet: ReadonlySet<number>,
+  startNode: number,
+): Map<number, number> {
+  const dist = new Map<number, number>([[startNode, 0]]);
+  const queue = [startNode];
+  while (queue.length > 0) {
+    const node = queue.shift()!;
+    const base = dist.get(node)!;
+    for (const arc of legalOutgoing(graph, node)) {
+      if (!pieceSet.has(arcPiece(arc))) continue;
+      const next = graph.arcEnd(arc);
+      if (dist.has(next)) continue;
+      dist.set(next, base + graph.pieces[arcPiece(arc)].lengthM);
+      queue.push(next);
+    }
+  }
+  return dist;
+}
+
+function collectVeinCandidates(
+  graph: RoadGraph,
+  pieces: number[],
+  startNode: number,
+): number[][] {
+  const pieceSet = new Set(pieces);
+  const dist = distancesOnSelected(graph, pieceSet, startNode);
+  const nodesByFar = [...dist.entries()]
+    .filter(([n]) => n !== startNode)
+    .sort((a, b) => b[1] - a[1])
+    .map(([n]) => n);
+
+  const veins: number[][] = [];
+  const seenKeys = new Set<string>();
+  const addVein = (arcs: number[] | null) => {
+    if (!arcs || arcs.length === 0) return;
+    const key = arcs.join(',');
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    veins.push(arcs);
+  };
+
+  for (const target of nodesByFar) {
+    addVein(pathOnSelected(graph, pieceSet, startNode, target));
+  }
+  // Also sample mid-distance targets for shorter spines (Fast / variety).
+  for (let i = 0; i < nodesByFar.length; i += Math.max(1, Math.floor(nodesByFar.length / 25))) {
+    addVein(pathOnSelected(graph, pieceSet, startNode, nodesByFar[i]));
+  }
+
+  // Pad with farthest repeats if needed.
+  let pad = 0;
+  while (veins.length < 8 && nodesByFar.length > 0 && pad < 20) {
+    addVein(pathOnSelected(graph, pieceSet, startNode, nodesByFar[pad % nodesByFar.length]));
+    pad++;
+  }
+  return veins;
+}
+
+type CoverMode = 'back' | 'side';
+
+/**
+ * Main-vein plow:
+ * - Follow pink vein; at every right-hand turn, clear that whole pocket, return to the exit.
+ * - At vein end: U-turn, then clear former lefts (now right on the way back).
+ * - Bak: may leave a pocket by a different path.
+ * - Sid: out-and-back only (both sides of every road).
+ */
+function buildAlongMainVein(
+  graph: RoadGraph,
+  pieces: number[],
+  startNode: number,
+  veinArcs: number[],
+  cover: CoverMode,
+  planStyle: PlanStyle,
+): { arcs: number[]; connectorPieces: Set<number>; unreachablePieceIds: string[] } | null {
+  if (veinArcs.length === 0) return null;
+
+  const selectedSet = new Set(pieces);
+  const veinPieceSet = new Set(veinArcs.map(arcPiece));
+  /** Bak: undirected pieces still needing first cover. Sid: directed arcs still needed. */
+  const remainingPieces = new Set(pieces);
+  const remainingArcs = new Set<number>();
+  if (cover === 'side') {
+    for (const p of pieces) {
+      remainingArcs.add(forwardArc(p));
+      remainingArcs.add(forwardArc(p) + 1);
+    }
+  }
+
+  const drivenPieces = new Set<number>();
+  const connectorPieces = new Set<number>();
+  const arcs: number[] = [];
+  let node = startNode;
+  let via = -1;
+
+  const needsPiece = (pieceIndex: number): boolean => {
+    if (!selectedSet.has(pieceIndex)) return false;
+    if (cover === 'back') return remainingPieces.has(pieceIndex);
+    return remainingArcs.has(forwardArc(pieceIndex)) || remainingArcs.has(forwardArc(pieceIndex) + 1);
+  };
+
+  const needsArc = (arc: number): boolean => {
+    const pieceIndex = arcPiece(arc);
+    if (!selectedSet.has(pieceIndex)) return false;
+    if (cover === 'back') return remainingPieces.has(pieceIndex);
+    return remainingArcs.has(arc);
+  };
+
+  const take = (arc: number) => {
+    arcs.push(arc);
+    const pieceIndex = arcPiece(arc);
+    if (!selectedSet.has(pieceIndex)) connectorPieces.add(pieceIndex);
+    else if (cover === 'back') remainingPieces.delete(pieceIndex);
+    else remainingArcs.delete(arc);
+    drivenPieces.add(pieceIndex);
+    node = graph.arcEnd(arc);
+    via = arc;
+  };
+
+  const pickMode: PickMode =
+    planStyle === 'simple' ? 'contact' : planStyle === 'fast' ? 'short' : 'spur';
+
+  /** Right-hand exits off the vein into unfinished selected work (not the reserved vein ahead). */
+  const rightPocketExits = (veinAhead: ReadonlySet<number>): number[] => {
+    return exitsWithoutForcedUTurn(graph, node, via).filter((arc) => {
+      const pieceIndex = arcPiece(arc);
+      if (!needsArc(arc) && !(cover === 'back' && needsPiece(pieceIndex))) return false;
+      if (veinAhead.has(pieceIndex)) return false;
+      if (via >= 0 && turnKind(graph, via, arc) !== 'right') return false;
+      return true;
+    });
+  };
+
+  const anyPocketExits = (veinAhead: ReadonlySet<number>): number[] => {
+    return exitsWithoutForcedUTurn(graph, node, via).filter((arc) => {
+      const pieceIndex = arcPiece(arc);
+      if (veinAhead.has(pieceIndex)) return false;
+      if (cover === 'back') return needsPiece(pieceIndex);
+      return needsArc(arc);
+    });
+  };
+
+  const returnToHome = (homeNode: number, entryStack: number[]) => {
+    if (node === homeNode) return;
+    if (cover === 'side') {
+      // Strict out-and-back: reverse the entry path.
+      for (let i = entryStack.length - 1; i >= 0; i--) {
+        const back = arcReverse(entryStack[i]);
+        if (!graph.arcAllowed(back)) break;
+        take(back);
+        if (node === homeNode) return;
+      }
+    }
+    // Bak (or sid fallback): any short reconnect, may use a different way out.
+    if (node !== homeNode) {
+      const path = findPathShortestSoftUTurn(
+        graph,
+        node,
+        via,
+        (n) => n === homeNode,
+        drivenPieces,
+      );
+      if (path) for (const arc of path) take(arc);
+    }
+  };
+
+  /**
+   * Clear one right-hand pocket attached at homeNode, then stand back on the vein exit.
+   */
+  const clearRightPocketsAt = (homeNode: number, veinAhead: ReadonlySet<number>) => {
+    let guard = 0;
+    while (guard++ < 8000) {
+      if (node !== homeNode) {
+        // Should not happen — recover.
+        returnToHome(homeNode, []);
+        if (node !== homeNode) return;
+      }
+
+      const rights = rightPocketExits(veinAhead);
+      if (rights.length === 0) return;
+
+      const entry = pickExit(graph, via, rights, remainingPieces, 'right', pickMode);
+      const entryStack: number[] = [];
+      take(entry);
+      entryStack.push(entry);
+
+      // Dive until the pocket's unfinished streets are done, staying off the reserved vein.
+      let inner = 0;
+      while (inner++ < 8000) {
+        const deeper = anyPocketExits(veinAhead).filter((arc) => {
+          // Sid: prefer arcs we still need; allow reverse for backtracking.
+          if (cover === 'side') return true;
+          return needsPiece(arcPiece(arc)) || arc === arcReverse(via);
+        });
+
+        const useful =
+          cover === 'side'
+            ? deeper.filter((arc) => needsArc(arc))
+            : deeper.filter((arc) => needsPiece(arcPiece(arc)));
+
+        if (useful.length > 0) {
+          const next = pickExit(
+            graph,
+            via,
+            preferHandPool(graph, via, useful, 'right'),
+            remainingPieces,
+            'right',
+            pickMode,
+          );
+          take(next);
+          entryStack.push(next);
+          continue;
+        }
+
+        // Sid: if we still need the reverse of how we came, U-turn back.
+        if (cover === 'side' && via >= 0) {
+          const back = arcReverse(via);
+          if (graph.arcAllowed(back) && needsArc(back)) {
+            take(back);
+            entryStack.push(back);
+            continue;
+          }
+        }
+
+        // Dead end or pocket finished from here — return to vein exit.
+        returnToHome(homeNode, entryStack);
+        break;
+      }
+    }
+  };
+
+  const driveVeinLeg = (leg: number[]) => {
+    const ahead = new Set(leg.map(arcPiece));
+    for (const veinArc of leg) {
+      clearRightPocketsAt(node, ahead);
+      ahead.delete(arcPiece(veinArc));
+
+      // Align to vein arc start if pocket return drifted.
+      if (node !== graph.arcStart(veinArc)) {
+        const align = findPathShortestSoftUTurn(
+          graph,
+          node,
+          via,
+          (n) => n === graph.arcStart(veinArc),
+          drivenPieces,
+        );
+        if (align) for (const a of align) take(a);
+      }
+
+      if (node === graph.arcStart(veinArc) && graph.arcAllowed(veinArc)) {
+        // Always drive the vein (spine), even if bak already covered it on another path.
+        if (cover === 'side' && !needsArc(veinArc) && !needsArc(arcReverse(veinArc))) {
+          // Still traverse to keep spine continuity if this direction already done —
+          // take it anyway so geometry stays on the pink vein.
+        }
+        take(veinArc);
+      } else if (graph.arcAllowed(veinArc)) {
+        const options = exitsWithoutForcedUTurn(graph, node, via).filter(
+          (a) => arcPiece(a) === arcPiece(veinArc),
+        );
+        if (options.length > 0) take(options[0]);
+      }
+    }
+    clearRightPocketsAt(node, ahead);
+  };
+
+  // Outbound on the pink vein — right pockets only.
+  driveVeinLeg(veinArcs);
+
+  // End of vein: U-turn and drive back, clearing the other side (now right-hand).
+  const reverseLeg = veinArcs.map(arcReverse).reverse();
+  if (via >= 0) {
+    const back = arcReverse(via);
+    // Prefer explicit U-turn onto the reverse vein if available.
+    const revFirst = reverseLeg[0];
+    if (revFirst !== undefined && node === graph.arcStart(revFirst) && graph.arcAllowed(revFirst)) {
+      // already oriented
+    } else if (graph.arcAllowed(back)) {
+      take(back);
+    }
+  }
+  driveVeinLeg(reverseLeg);
+
+  // Leftovers anywhere: keep using right-hand contact from wherever we are.
+  let stuck = 0;
+  while (
+    stuck++ < 5000 &&
+    (cover === 'back' ? remainingPieces.size > 0 : remainingArcs.size > 0)
+  ) {
+    const local =
+      cover === 'back'
+        ? exitsWithoutForcedUTurn(graph, node, via).filter((a) => needsPiece(arcPiece(a)))
+        : exitsWithoutForcedUTurn(graph, node, via).filter((a) => needsArc(a));
+    if (local.length > 0) {
+      const rights = local.filter((a) => via < 0 || turnKind(graph, via, a) === 'right');
+      const pool = rights.length > 0 ? rights : local;
+      take(pickExit(graph, via, pool, remainingPieces, 'right', pickMode));
+      continue;
+    }
+    const path = findPathShortestSoftUTurn(
+      graph,
+      node,
+      via,
+      (n, arrivedVia) =>
+        exitsWithoutForcedUTurn(graph, n, arrivedVia).some((a) =>
+          cover === 'back' ? needsPiece(arcPiece(a)) : needsArc(a),
+        ),
+      drivenPieces,
+    );
+    if (path && path.length > 0) {
+      for (const a of path) take(a);
+      continue;
+    }
+    break;
+  }
+
+  const unreachablePieceIds =
+    cover === 'back'
+      ? [...remainingPieces].map((i) => graph.pieces[i].id)
+      : [
+          ...new Set(
+            [...remainingArcs].map((a) => graph.pieces[arcPiece(a)].id),
+          ),
+        ];
+
+  return { arcs, connectorPieces, unreachablePieceIds };
+}
+
+function attachVein(
+  tour: DoubleCoverTour,
+  graph: RoadGraph,
+  veinArcs: number[],
+): DoubleCoverTour {
+  return {
+    ...tour,
+    veinArcs,
+    veinPoints: veinPointsFromArcs(graph, veinArcs),
+  };
+}
+
+async function buildVeinBasedTourAsync(
+  graph: RoadGraph,
+  pieces: number[],
+  startNode: number,
+  cover: CoverMode,
+  planStyle: PlanStyle,
+  onProgress: TourBuildProgress | undefined,
+  explore: TourExploreOptions | undefined,
+  skippedOnewayIds: string[],
+): Promise<DoubleCoverTour | null> {
+  onProgress?.('Finding main veins…', 0.05);
+  await yieldToUi();
+
+  const veins = collectVeinCandidates(graph, pieces, startNode);
+  if (veins.length === 0) {
+    // Single-node / no path — trivial empty
+    return null;
+  }
+
+  // Simple prefers longer veins first; Fast tries all equally by tour length.
+  const ordered = [...veins].sort((a, b) => {
+    const len = (v: number[]) => v.reduce((s, arc) => s + graph.pieces[arcPiece(arc)].lengthM, 0);
+    if (planStyle === 'simple') return len(b) - len(a);
+    if (planStyle === 'fast') return len(a) - len(b);
+    return Math.abs(len(a) - len(b)); // keep mixed order ~ as collected
+  });
+
+  const scored: Array<{ tour: DoubleCoverTour; score: number; veinKey: string }> = [];
+
+  for (let i = 0; i < ordered.length; i++) {
+    const veinArcs = ordered[i];
+    onProgress?.(
+      `Trying main vein ${i + 1}/${ordered.length}…`,
+      0.05 + (0.9 * (i + 1)) / ordered.length,
+    );
+    if (i % 3 === 0) await yieldToUi();
+
+    const plan = buildAlongMainVein(graph, pieces, startNode, veinArcs, cover, planStyle);
+    if (!plan || plan.arcs.length === 0) continue;
+
+    const base = finalizeTour(
+      graph,
+      plan.arcs,
+      startNode,
+      plan.connectorPieces,
+      skippedOnewayIds,
+      plan.unreachablePieceIds,
+      cover === 'side' ? 'side' : 'back',
+      cover === 'side' ? 2 : 1,
+    );
+    const tour = attachVein(base, graph, veinArcs);
+    const score = scoreVeinTour(graph, tour, pieces, planStyle, veinArcs);
+    scored.push({ tour, score, veinKey: veinArcs.join(',') });
+  }
+
+  onProgress?.('Selecting main vein…', 0.97);
+  await yieldToUi();
+  const picked = pickVeinVariant(scored, explore);
+  onProgress?.('Route ready', 1);
+  return picked;
+}
+
+export function buildDoubleCoverTour(
+  graph: RoadGraph,
+  selectedIds: Iterable<string>,
+  requestedStartNode?: number | null,
+  planStyle: PlanStyle = 'auto',
+  explore?: TourExploreOptions,
+): DoubleCoverTour | null {
+  const { pieces, skippedOnewayIds } = drivableSelection(graph, selectedIds);
+  if (pieces.length === 0) return null;
+  const startNode = resolveStartNode(graph, pieces, requestedStartNode);
+  const veins = collectVeinCandidates(graph, pieces, startNode);
+  const scored: Array<{ tour: DoubleCoverTour; score: number; veinKey: string }> = [];
+  for (const veinArcs of veins) {
+    const plan = buildAlongMainVein(graph, pieces, startNode, veinArcs, 'side', planStyle);
+    if (!plan || plan.arcs.length === 0) continue;
+    const base = finalizeTour(
+      graph,
+      plan.arcs,
+      startNode,
+      plan.connectorPieces,
+      skippedOnewayIds,
+      plan.unreachablePieceIds,
+      'side',
+      2,
+    );
+    const tour = attachVein(base, graph, veinArcs);
+    scored.push({
+      tour,
+      score: scoreVeinTour(graph, tour, pieces, planStyle, veinArcs),
+      veinKey: veinArcs.join(','),
+    });
+  }
+  return pickVeinVariant(scored, explore);
+}
+
+export async function buildSingleCoverTourAsync(
+  graph: RoadGraph,
+  selectedIds: Iterable<string>,
+  requestedStartNode?: number | null,
+  onProgress?: TourBuildProgress,
+  planStyle: PlanStyle = 'auto',
+  explore?: TourExploreOptions,
+): Promise<DoubleCoverTour | null> {
+  const pieces = selectedPieces(graph, selectedIds);
+  if (pieces.length === 0) return null;
+  const startNode = resolveStartNode(graph, pieces, requestedStartNode);
+  return buildVeinBasedTourAsync(
+    graph,
+    pieces,
+    startNode,
+    'back',
+    planStyle,
+    onProgress,
+    explore,
+    [],
+  );
+}
+
+export function buildSingleCoverTour(
+  graph: RoadGraph,
+  selectedIds: Iterable<string>,
+  requestedStartNode?: number | null,
+  planStyle: PlanStyle = 'auto',
+  explore?: TourExploreOptions,
+): DoubleCoverTour | null {
+  const pieces = selectedPieces(graph, selectedIds);
+  if (pieces.length === 0) return null;
+  const startNode = resolveStartNode(graph, pieces, requestedStartNode);
+  const veins = collectVeinCandidates(graph, pieces, startNode);
+  if (veins.length === 0) return null;
+  const version = Math.max(0, explore?.version ?? 0);
+  const veinArcs = veins[version % veins.length]!;
+  const plan = buildAlongMainVein(graph, pieces, startNode, veinArcs, 'back', planStyle);
+  if (!plan || plan.arcs.length === 0) return null;
+  return attachVein(
+    finalizeTour(
+      graph,
+      plan.arcs,
+      startNode,
+      plan.connectorPieces,
+      [],
+      plan.unreachablePieceIds,
+      'back',
+      1,
+    ),
+    graph,
+    veinArcs,
+  );
+}
