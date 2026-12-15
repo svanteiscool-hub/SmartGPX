@@ -1,4 +1,4 @@
-# Route Player
+# SmartGPX
 
 A Progressive Web App (PWA) for garbage truck drivers and anyone who drives the same fixed route every day. This is **not** a navigation app — it is a GPS route **player** that replays a predetermined GPX file while matching your live position.
 
@@ -16,6 +16,7 @@ A Progressive Web App (PWA) for garbage truck drivers and anyone who drives the 
 - Browser Geolocation API
 - LocalStorage for persistence
 - PWA (installable on iPhone Safari)
+- Capacitor Android shell
 
 ## Development
 
@@ -43,7 +44,7 @@ For iPhone PWA installation, serve over HTTPS (required for geolocation and serv
 
 ```
 src/
-  components/     UI components (Home, Map, Settings)
+  components/     UI components (Home, Map, Settings, RouteEditor)
   hooks/          Geolocation and app state hooks
   lib/
     gpxParser.ts      GPX file parsing
@@ -51,16 +52,7 @@ src/
     geoUtils.ts       Distance, bearing, segment extraction
     turnDetection.ts  Optional turn hints
     storage.ts        LocalStorage persistence
+    doubleCoverTour.ts Route builder / red-white connectors
+    roadSelectionGaps.ts Short omitted-segment markers
   types/          TypeScript interfaces
 ```
-
-## Version 2 Hooks
-
-The codebase is structured to support future features:
-
-- Road snapping (`lib/geoUtils.ts`)
-- Voice prompts (new `lib/voice.ts`)
-- Enhanced turn detection (`lib/turnDetection.ts`)
-- Offline maps (PWA cache in `vite.config.ts`)
-- Route folders (extend `storage.ts`)
-- Statistics (new `lib/stats.ts`)
