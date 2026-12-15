@@ -1,0 +1,833 @@
+function pickTourVariant(
+  scored: Array<{ tour: DoubleCoverTour; score: number }>,
+  explore: TourExploreOptions | undefined,
+): DoubleCoverTour | null {
+  if (scored.length === 0) return null;
+  scored.sort((a, b) => a.score - b.score);
+
+  const distinct: Array<{ tour: DoubleCoverTour; score: number }> = [];
+  const seen = new Set<string>();
+  for (const row of scored) {
+    const sig = tourSignature(row.tour);
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    distinct.push(row);
+  }
+
+  const version = Math.max(0, explore?.version ?? 0);
+  const avoid = explore?.avoidSignature;
+  let pool = distinct;
+  if (avoid) {
+    const filtered = distinct.filter((row) => tourSignature(row.tour) !== avoid);
+    if (filtered.length > 0) pool = filtered;
+  }
+  return pool[version % pool.length]!.tour;
+}
+
+function resolveStartNode(
+  graph: RoadGraph,
+  pieces: number[],
+  requestedStartNode?: number | null,
+): number {
+  const firstPiece = graph.pieces[pieces[0]];
+  const startBelongsToSelection =
+    requestedStartNode != null &&
+    pieces.some((index) => {
+      const piece = graph.pieces[index];
+      return piece.fromNode === requestedStartNode || piece.toNode === requestedStartNode;
+    });
+  if (startBelongsToSelection) return requestedStartNode!;
+  if (firstPiece.oneway === 1) return firstPiece.fromNode;
+  if (firstPiece.oneway === -1) return firstPiece.toNode;
+  return firstPiece.fromNode;
+}
+
+/** Prepare shared Euler graph (connectors) for sid-lastare Hierholzer variants. */
+function prepareSideUses(
+  graph: RoadGraph,
+  selectedIds: Iterable<string>,
+  requestedStartNode?: number | null,
+): {
+  pieces: number[];
+  skippedOnewayIds: string[];
+  startNode: number;
+  activeUsesTemplate: ArcUse[];
+  connectorPieces: Set<number>;
+  unreachablePieceIds: string[];
+} | null {
+  const { pieces, skippedOnewayIds } = drivableSelection(graph, selectedIds);
+  if (pieces.length === 0) return null;
+
+  const parent = new Map<number, number>();
+  const find = (n: number): number => {
+    let root = n;
+    while (parent.get(root) !== root) root = parent.get(root)!;
+    let cur = n;
+    while (cur !== root) {
+      const next = parent.get(cur)!;
+      parent.set(cur, root);
+      cur = next;
+    }
+    return root;
+  };
+  const union = (a: number, b: number) => {
+    if (!parent.has(a)) parent.set(a, a);
+    if (!parent.has(b)) parent.set(b, b);
+    parent.set(find(a), find(b));
+  };
+  for (const index of pieces) {
+    const p = graph.pieces[index];
+    union(p.fromNode, p.toNode);
+  }
+
+  const firstPiece = graph.pieces[pieces[0]];
+  const startNode =
+    requestedStartNode != null && parent.has(requestedStartNode)
+      ? requestedStartNode
+      : firstPiece.fromNode;
+
+  const uses: ArcUse[] = [];
+  for (const index of pieces) {
+    uses.push({ arc: forwardArc(index), connector: false, used: false });
+    uses.push({ arc: forwardArc(index) + 1, connector: false, used: false });
+  }
+
+  const connectorPieces = new Set<number>();
+  const unreachable = new Set<number>();
+  const mainNodes = new Set<number>();
+  const refreshMain = () => {
+    const root = find(startNode);
+    for (const node of parent.keys()) if (find(node) === root) mainNodes.add(node);
+  };
+  refreshMain();
+
+  for (;;) {
+    const mainRoot = find(startNode);
+    const isOther = (node: number) =>
+      parent.has(node) && !unreachable.has(find(node)) && find(node) !== mainRoot;
+    if (![...parent.keys()].some(isOther)) break;
+
+    const there = graph.shortestPath(mainNodes, isOther);
+    const reversedThere = there?.arcs.map(arcReverse).reverse();
+    const back = !there
+      ? null
+      : reversedThere!.every((arc) => graph.arcAllowed(arc))
+        ? { arcs: reversedThere! }
+        : graph.shortestPath([there.endNode], (n) => n === there.startNode);
+    if (!there || !back) {
+      for (const node of parent.keys()) if (isOther(node)) unreachable.add(find(node));
+      break;
+    }
+
+    for (const arc of [...there.arcs, ...back.arcs]) {
+      uses.push({ arc, connector: true, used: false });
+      connectorPieces.add(arcPiece(arc));
+      union(graph.arcStart(arc), graph.arcEnd(arc));
+    }
+    refreshMain();
+  }
+
+  const unreachablePieceIds: string[] = [];
+  const activeUsesTemplate = uses.filter((use) => {
+    if (use.connector) return true;
+    const p = graph.pieces[arcPiece(use.arc)];
+    const lost = unreachable.has(find(p.fromNode));
+    if (lost && (use.arc & 1) === 0) unreachablePieceIds.push(p.id);
+    return !lost;
+  });
+
+  return {
+    pieces,
+    skippedOnewayIds,
+    startNode,
+    activeUsesTemplate,
+    connectorPieces,
+    unreachablePieceIds,
+  };
+}
+
+function hierholzerSideTour(
+  graph: RoadGraph,
+  prepared: NonNullable<ReturnType<typeof prepareSideUses>>,
+  planStyle: PlanStyle,
+  hand: HandBias,
+  pickMode: PickMode,
+  rng: Rng,
+): DoubleCoverTour {
+  const activeUses = prepared.activeUsesTemplate.map((u) => ({ ...u, used: false }));
+  const outByNode = new Map<number, ArcUse[]>();
+  for (const use of activeUses) {
+    const from = graph.arcStart(use.arc);
+    const list = outByNode.get(from);
+    if (list) list.push(use);
+    else outByNode.set(from, [use]);
+  }
+
+  const remainingUndirected = () => {
+    const left = new Set<number>();
+    for (const use of activeUses) {
+      if (!use.used && !use.connector) left.add(arcPiece(use.arc));
+    }
+    return left;
+  };
+
+  const w = sidLocalWeights(planStyle);
+  const stack: Array<{ node: number; via: number }> = [{ node: prepared.startNode, via: -1 }];
+  const reversedCircuit: number[] = [];
+
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    const candidates = (outByNode.get(top.node) ?? []).filter((use) => !use.used);
+    let best: ArcUse | null = null;
+    let bestScore = Infinity;
+    const rem = remainingUndirected();
+
+    for (const use of candidates) {
+      const isTurnU = top.via >= 0 && isUTurn(graph, top.via, use.arc);
+      if (isTurnU && candidates.some((other) => !isUTurn(graph, top.via, other.arc))) continue;
+
+      const kind = top.via < 0 ? 'straight' : turnKind(graph, top.via, use.arc);
+      const end = graph.arcEnd(use.arc);
+      const spurLeft = Math.max(0, remainingSelectedDegree(graph, end, rem) - 1);
+      const ahead = remainingSelectedDegree(graph, end, rem);
+      const contactBias = pickMode === 'contact' ? -ahead * 8000 : spurLeft * w.spur;
+      const jitter = rng() * (pickMode === 'random' ? w.turn * 0.8 : w.turn * 0.05);
+      const score =
+        turnRankFor(kind, hand) * w.turn +
+        contactBias +
+        (use.connector ? w.connector : 0) +
+        graph.pieces[arcPiece(use.arc)].lengthM * w.length +
+        jitter;
+      if (score < bestScore) {
+        bestScore = score;
+        best = use;
+      }
+    }
+
+    if (best) {
+      best.used = true;
+      stack.push({ node: graph.arcEnd(best.arc), via: best.arc });
+    } else {
+      stack.pop();
+      if (top.via >= 0) reversedCircuit.push(top.via);
+    }
+  }
+
+  const selectedSet = new Set(prepared.pieces);
+  return finalizeTour(
+    graph,
+    reversedCircuit.reverse(),
+    prepared.startNode,
+    new Set([...prepared.connectorPieces].filter((index) => !selectedSet.has(index))),
+    prepared.skippedOnewayIds,
+    prepared.unreachablePieceIds,
+    'side',
+    2,
+  );
+}
+
+export function buildDoubleCoverTour(
+  graph: RoadGraph,
+  selectedIds: Iterable<string>,
+  requestedStartNode?: number | null,
+  planStyle: PlanStyle = 'auto',
+  explore?: TourExploreOptions,
+): DoubleCoverTour | null {
+  const prepared = prepareSideUses(graph, selectedIds, requestedStartNode);
+  if (!prepared) return null;
+
+  const version = Math.max(0, explore?.version ?? 0);
+  const baseSeed = version * 10007 + 42;
+  const approaches: Array<{ hand: HandBias; pick: PickMode; seed: number }> = [
+    { hand: 'right', pick: planStyle === 'simple' ? 'contact' : 'spur', seed: baseSeed },
+    { hand: 'left', pick: planStyle === 'simple' ? 'contact' : 'spur', seed: baseSeed + 1 },
+    { hand: 'right', pick: 'contact', seed: baseSeed + 2 },
+    { hand: 'left', pick: 'contact', seed: baseSeed + 3 },
+    { hand: 'right', pick: planStyle === 'fast' ? 'short' : 'random', seed: baseSeed + 4 },
+    { hand: 'left', pick: planStyle === 'fast' ? 'short' : 'random', seed: baseSeed + 5 },
+  ];
+  for (let i = 0; i < 6; i++) {
+    approaches.push({
+      hand: i % 2 === 0 ? 'right' : 'left',
+      pick: 'random',
+      seed: baseSeed + 20 + i * 97,
+    });
+  }
+
+  const scored: Array<{ tour: DoubleCoverTour; score: number }> = [];
+  for (const approach of approaches) {
+    const tour = hierholzerSideTour(
+      graph,
+      prepared,
+      planStyle,
+      approach.hand,
+      approach.pick,
+      mulberry32(approach.seed),
+    );
+    // Sid scoring: reuse bak-ish section leave + turns, with style weights.
+    const leave = unfinishedSectionLeavePenalty(
+      tour.arcs,
+      clusterSections(graph, prepared.pieces),
+      prepared.pieces,
+    );
+    const turns = nonStraightTurnCount(graph, tour.arcs);
+    let score: number;
+    if (planStyle === 'simple') {
+      score = leave * 25000 + turns * 400 + tour.uTurns * 900;
+    } else if (planStyle === 'fast') {
+      score = tour.lengthM + leave * 200 + tour.uTurns * 20;
+    } else {
+      score = leave * 10000 + turns * 50 + tour.uTurns * 150 + tour.lengthM * 0.5;
+    }
+    // Prefer this approach's handedness slightly for diversity ranking noise.
+    score += mulberry32(approach.seed ^ 0xabc)() * 30;
+    scored.push({ tour, score });
+  }
+
+  return pickTourVariant(scored, explore);
+}
+
+/** BFS path on the selected street subgraph only (follows roads). */
+function pathOnSelected(
+  graph: RoadGraph,
+  pieceSet: ReadonlySet<number>,
+  startNode: number,
+  endNode: number,
+): number[] | null {
+  if (startNode === endNode) return [];
+  const prev = new Map<number, { node: number; arc: number }>();
+  const queue = [startNode];
+  const seen = new Set<number>([startNode]);
+
+  while (queue.length > 0) {
+    const node = queue.shift()!;
+    for (const arc of legalOutgoing(graph, node)) {
+      const pieceIndex = arcPiece(arc);
+      if (!pieceSet.has(pieceIndex)) continue;
+      const next = graph.arcEnd(arc);
+      if (seen.has(next)) continue;
+      seen.add(next);
+      prev.set(next, { node, arc });
+      if (next === endNode) {
+        const arcs: number[] = [];
+        let cur = endNode;
+        while (cur !== startNode) {
+          const step = prev.get(cur)!;
+          arcs.push(step.arc);
+          cur = step.node;
+        }
+        arcs.reverse();
+        return arcs;
+      }
+      queue.push(next);
+    }
+  }
+  return null;
+}
+
+function distancesOnSelected(
+  graph: RoadGraph,
+  pieceSet: ReadonlySet<number>,
+  startNode: number,
+): Map<number, number> {
+  const dist = new Map<number, number>([[startNode, 0]]);
+  const queue = [startNode];
+  while (queue.length > 0) {
+    const node = queue.shift()!;
+    const base = dist.get(node)!;
+    for (const arc of legalOutgoing(graph, node)) {
+      if (!pieceSet.has(arcPiece(arc))) continue;
+      const next = graph.arcEnd(arc);
+      if (dist.has(next)) continue;
+      dist.set(next, base + graph.pieces[arcPiece(arc)].lengthM);
+      queue.push(next);
+    }
+  }
+  return dist;
+}
+
+/**
+ * Bak-lastare along a main vein with configurable hand (right-first or left-first).
+ */
+function buildVeinTour(
+  graph: RoadGraph,
+  pieces: number[],
+  startNode: number,
+  veinArcs: number[],
+  hand: HandBias = 'right',
+  pickMode: PickMode = 'spur',
+  rng?: Rng,
+): VeinPlan | null {
+  if (veinArcs.length === 0) return null;
+
+  const other: HandBias = hand === 'right' ? 'left' : 'right';
+  const selectedSet = new Set(pieces);
+  const uncovered = new Set(pieces);
+  const driven = new Set<number>();
+  const connectorPieces = new Set<number>();
+  const veinPieceList = veinArcs.map(arcPiece);
+  const veinAhead = new Set(veinPieceList);
+  const arcs: number[] = [];
+  let node = startNode;
+  let via = -1;
+
+  const take = (arc: number) => {
+    arcs.push(arc);
+    const pieceIndex = arcPiece(arc);
+    if (!selectedSet.has(pieceIndex)) connectorPieces.add(pieceIndex);
+    uncovered.delete(pieceIndex);
+    driven.add(pieceIndex);
+    veinAhead.delete(pieceIndex);
+    node = graph.arcEnd(arc);
+    via = arc;
+  };
+
+  const sideExits = (
+    at: number,
+    arrivedVia: number,
+    side: 'right' | 'left' | 'any',
+  ): number[] => {
+    const base = exitsWithoutForcedUTurn(graph, at, arrivedVia).filter((arc) => {
+      const pieceIndex = arcPiece(arc);
+      if (!selectedSet.has(pieceIndex)) return false;
+      if (!uncovered.has(pieceIndex)) return false;
+      if (veinAhead.has(pieceIndex)) return false;
+      return true;
+    });
+    if (side === 'any' || arrivedVia < 0) return base;
+    return base.filter((arc) => turnKind(graph, arrivedVia, arc) === side);
+  };
+
+  const clearSidePocket = (homeNode: number, side: 'right' | 'left' | 'any') => {
+    let guard = 0;
+    while (guard++ < 8000) {
+      if (node === homeNode) {
+        const sides = sideExits(node, via, side);
+        if (sides.length === 0) return;
+        take(pickExit(graph, via, sides, uncovered, hand, pickMode, rng));
+        continue;
+      }
+
+      const deeper = sideExits(node, via, 'any');
+      if (deeper.length > 0) {
+        take(pickExit(graph, via, deeper, uncovered, hand, pickMode, rng));
+        continue;
+      }
+
+      if (via >= 0) {
+        const back = arcReverse(via);
+        const onlyDeadEnd = exitsWithoutForcedUTurn(graph, node, via).every((arc) =>
+          isUTurn(graph, via, arc),
+        );
+        if (graph.arcAllowed(back) && onlyDeadEnd) {
+          take(back);
+          continue;
+        }
+      }
+
+      const home = findPathShortestSoftUTurn(graph, node, via, (n) => n === homeNode, driven);
+      if (home && home.length > 0) {
+        for (const arc of home) take(arc);
+        continue;
+      }
+      return;
+    }
+  };
+
+  for (const veinArc of veinArcs) {
+    clearSidePocket(node, hand);
+    if (node !== graph.arcStart(veinArc)) {
+      const align = findPathShortestSoftUTurn(
+        graph,
+        node,
+        via,
+        (n) => n === graph.arcStart(veinArc),
+        driven,
+      );
+      if (align) for (const arc of align) take(arc);
+    }
+    if (node === graph.arcStart(veinArc) && graph.arcAllowed(veinArc) && uncovered.has(arcPiece(veinArc))) {
+      take(veinArc);
+    } else if (uncovered.has(arcPiece(veinArc))) {
+      const options = exitsWithoutForcedUTurn(graph, node, via).filter(
+        (arc) => arcPiece(arc) === arcPiece(veinArc),
+      );
+      if (options.length > 0) take(options[0]);
+    }
+  }
+  clearSidePocket(node, hand);
+
+  for (let i = veinArcs.length - 1; i >= 0; i--) {
+    const forward = veinArcs[i];
+    const attachment = graph.arcStart(forward);
+    if (node !== attachment) {
+      const align = findPathShortestSoftUTurn(graph, node, via, (n) => n === attachment, driven);
+      if (align) for (const arc of align) take(arc);
+    }
+    clearSidePocket(node, other);
+  }
+  clearSidePocket(node, 'any');
+
+  let stuckGuard = 0;
+  while (uncovered.size > 0 && stuckGuard++ < 5000) {
+    const local = exitsWithoutForcedUTurn(graph, node, via).filter((arc) =>
+      uncovered.has(arcPiece(arc)),
+    );
+    if (local.length > 0) {
+      const pool = preferHandPool(graph, via, local, hand);
+      take(pickExit(graph, via, pool, uncovered, hand, pickMode, rng));
+      continue;
+    }
+    const path = findPathShortestSoftUTurn(
+      graph,
+      node,
+      via,
+      (n, arrivedVia) =>
+        exitsWithoutForcedUTurn(graph, n, arrivedVia).some((arc) => uncovered.has(arcPiece(arc))),
+      driven,
+    );
+    if (path && path.length > 0) {
+      for (const arc of path) take(arc);
+      continue;
+    }
+    break;
+  }
+
+  const unreachablePieceIds = [...uncovered].map((index) => graph.pieces[index].id);
+  return { arcs, connectorPieces, unreachablePieceIds };
+}
+
+/**
+ * Simple / contact flood: whenever a new contacting road appears, take it immediately
+ * and finish that whole local area before moving on. Time does not matter.
+ */
+function buildContactFlood(
+  graph: RoadGraph,
+  pieces: number[],
+  startNode: number,
+  hand: HandBias,
+  rng: Rng,
+): VeinPlan {
+  const selectedSet = new Set(pieces);
+  const remaining = new Set(pieces);
+  const drivenPieces = new Set<number>();
+  const connectorPieces = new Set<number>();
+  const unreachablePieceIds: string[] = [];
+  const arcs: number[] = [];
+  let currentNode = startNode;
+  let previousArc = -1;
+
+  const takeArc = (arc: number) => {
+    arcs.push(arc);
+    const pieceIndex = arcPiece(arc);
+    if (!selectedSet.has(pieceIndex)) connectorPieces.add(pieceIndex);
+    remaining.delete(pieceIndex);
+    drivenPieces.add(pieceIndex);
+    currentNode = graph.arcEnd(arc);
+    previousArc = arc;
+  };
+
+  let guard = 0;
+  while (remaining.size > 0 && guard++ < 20000) {
+    // Any unfinished selected road touching the current node wins — dive in now.
+    const local = exitsWithoutForcedUTurn(graph, currentNode, previousArc).filter((arc) =>
+      remaining.has(arcPiece(arc)),
+    );
+    if (local.length > 0) {
+      const pool = preferHandPool(graph, previousArc, local, hand);
+      takeArc(pickContactFirst(graph, previousArc, pool, remaining, hand, rng));
+      continue;
+    }
+
+    // Dead-end: U-turn back if that is the only way.
+    if (previousArc >= 0) {
+      const back = arcReverse(previousArc);
+      if (
+        graph.arcAllowed(back) &&
+        exitsWithoutForcedUTurn(graph, currentNode, previousArc).every((arc) =>
+          isUTurn(graph, previousArc, arc),
+        )
+      ) {
+        takeArc(back);
+        continue;
+      }
+    }
+
+    const path = findPathShortestSoftUTurn(
+      graph,
+      currentNode,
+      previousArc,
+      (node, arrivedVia) =>
+        exitsWithoutForcedUTurn(graph, node, arrivedVia).some((arc) =>
+          remaining.has(arcPiece(arc)),
+        ),
+      drivenPieces,
+    );
+    if (path && path.length > 0) {
+      for (const arc of path) takeArc(arc);
+      continue;
+    }
+
+    for (const pieceIndex of remaining) unreachablePieceIds.push(graph.pieces[pieceIndex].id);
+    break;
+  }
+
+  return { arcs, connectorPieces, unreachablePieceIds };
+}
+
+/** Area-local bak greedy with configurable hand / pick mode. */
+function buildGreedySingleCover(
+  graph: RoadGraph,
+  pieces: number[],
+  startNode: number,
+  hand: HandBias = 'right',
+  pickMode: PickMode = 'spur',
+  rng?: Rng,
+): VeinPlan {
+  const selectedSet = new Set(pieces);
+  const remaining = new Set(pieces);
+  const drivenPieces = new Set<number>();
+  const connectorPieces = new Set<number>();
+  const unreachablePieceIds: string[] = [];
+  const arcs: number[] = [];
+  let currentNode = startNode;
+  let previousArc = -1;
+
+  const remainingArcsFrom = (node: number, via: number): number[] => {
+    const exits = exitsWithoutForcedUTurn(graph, node, via);
+    return exits.filter((arc) => remaining.has(arcPiece(arc)));
+  };
+
+  const takeArc = (arc: number) => {
+    arcs.push(arc);
+    const pieceIndex = arcPiece(arc);
+    if (!selectedSet.has(pieceIndex)) connectorPieces.add(pieceIndex);
+    remaining.delete(pieceIndex);
+    drivenPieces.add(pieceIndex);
+    currentNode = graph.arcEnd(arc);
+    previousArc = arc;
+  };
+
+  while (remaining.size > 0) {
+    const local = remainingArcsFrom(currentNode, previousArc);
+    if (local.length > 0) {
+      const pool = preferHandPool(graph, previousArc, local, hand);
+      takeArc(pickExit(graph, previousArc, pool, remaining, hand, pickMode, rng));
+      continue;
+    }
+
+    const path = findPathShortestSoftUTurn(
+      graph,
+      currentNode,
+      previousArc,
+      (node, arrivedVia) => remainingArcsFrom(node, arrivedVia).length > 0,
+      drivenPieces,
+    );
+    if (path && path.length > 0) {
+      for (const arc of path) takeArc(arc);
+      const nextLocal = remainingArcsFrom(currentNode, previousArc);
+      if (nextLocal.length > 0) {
+        const pool = preferHandPool(graph, previousArc, nextLocal, hand);
+        takeArc(pickExit(graph, previousArc, pool, remaining, hand, pickMode, rng));
+      }
+      continue;
+    }
+
+    for (const pieceIndex of remaining) unreachablePieceIds.push(graph.pieces[pieceIndex].id);
+    break;
+  }
+
+  return { arcs, connectorPieces, unreachablePieceIds };
+}
+
+function planToTour(graph: RoadGraph, plan: VeinPlan, startNode: number): DoubleCoverTour {
+  return finalizeTour(
+    graph,
+    plan.arcs,
+    startNode,
+    plan.connectorPieces,
+    [],
+    plan.unreachablePieceIds,
+    'back',
+    1,
+  );
+}
+
+/**
+ * Bak-lastare: explore many structurally different approaches (left/right, contact flood,
+ * vein, random) and pick by plan style. \`explore.version\` rotates among distinct results.
+ */
+export async function buildSingleCoverTourAsync(
+  graph: RoadGraph,
+  selectedIds: Iterable<string>,
+  requestedStartNode?: number | null,
+  onProgress?: TourBuildProgress,
+  planStyle: PlanStyle = 'auto',
+  explore?: TourExploreOptions,
+): Promise<DoubleCoverTour | null> {
+  const pieces = selectedPieces(graph, selectedIds);
+  if (pieces.length === 0) return null;
+
+  onProgress?.('Preparing streets…', 0.02);
+  await yieldToUi();
+
+  const startNode = resolveStartNode(graph, pieces, requestedStartNode);
+  const pieceSet = new Set(pieces);
+  const dist = distancesOnSelected(graph, pieceSet, startNode);
+  const nodesByFar = [...dist.entries()]
+    .filter(([n]) => n !== startNode)
+    .sort((a, b) => b[1] - a[1])
+    .map(([n]) => n);
+
+  const targets: number[] = [];
+  const seen = new Set<number>();
+  const addTarget = (n: number) => {
+    if (seen.has(n) || n === startNode) return;
+    seen.add(n);
+    targets.push(n);
+  };
+  for (const n of nodesByFar) addTarget(n);
+  for (let i = 0; i < nodesByFar.length; i += Math.max(1, Math.floor(nodesByFar.length / 16))) {
+    addTarget(nodesByFar[i]);
+  }
+  if (nodesByFar.length > 0) {
+    const farPath = pathOnSelected(graph, pieceSet, startNode, nodesByFar[0]);
+    if (farPath) {
+      let cursor = startNode;
+      for (const arc of farPath) {
+        cursor = graph.arcEnd(arc);
+        addTarget(cursor);
+      }
+    }
+  }
+
+  const veinTargets: number[] = [...targets];
+  let pad = 0;
+  while (veinTargets.length < MIN_VEIN_CANDIDATES && nodesByFar.length > 0 && pad < MIN_VEIN_CANDIDATES) {
+    veinTargets.push(nodesByFar[pad % nodesByFar.length]);
+    pad++;
+  }
+
+  const version = Math.max(0, explore?.version ?? 0);
+  const baseSeed = version * 10007 + 313;
+
+  type Job =
+    | { kind: 'contact'; hand: HandBias; seed: number }
+    | { kind: 'greedy'; hand: HandBias; pick: PickMode; seed: number }
+    | { kind: 'vein'; hand: HandBias; pick: PickMode; target: number; seed: number };
+
+  const jobs: Job[] = [];
+
+  // Always explore both hands with contact flood (Simple's core idea — used for all styles).
+  jobs.push({ kind: 'contact', hand: 'right', seed: baseSeed + 1 });
+  jobs.push({ kind: 'contact', hand: 'left', seed: baseSeed + 2 });
+  jobs.push({ kind: 'contact', hand: 'right', seed: baseSeed + 3 + version });
+  jobs.push({ kind: 'contact', hand: 'left', seed: baseSeed + 4 + version * 3 });
+
+  for (const hand of ['right', 'left'] as HandBias[]) {
+    for (const pick of ['spur', 'contact', 'short', 'random'] as PickMode[]) {
+      jobs.push({ kind: 'greedy', hand, pick, seed: baseSeed + hand.length * 11 + pick.length * 13 });
+    }
+  }
+
+  const veinHands: HandBias[] =
+    planStyle === 'simple' ? ['right', 'left'] : ['right', 'left'];
+  const veinPicks: PickMode[] =
+    planStyle === 'fast'
+      ? ['short', 'spur', 'random']
+      : planStyle === 'simple'
+        ? ['contact', 'spur']
+        : ['spur', 'contact', 'short', 'random'];
+
+  // Subsample vein targets so we still get diversity without exploding runtime.
+  const step = Math.max(1, Math.floor(veinTargets.length / 18));
+  for (let i = 0; i < veinTargets.length; i += step) {
+    const target = veinTargets[i];
+    for (const hand of veinHands) {
+      for (const pick of veinPicks) {
+        jobs.push({
+          kind: 'vein',
+          hand,
+          pick,
+          target,
+          seed: baseSeed + i * 31 + (hand === 'left' ? 7 : 0) + pick.length,
+        });
+      }
+    }
+  }
+
+  // Extra random greeds for New version exploration.
+  for (let i = 0; i < RANDOM_APPROACHES; i++) {
+    jobs.push({
+      kind: 'greedy',
+      hand: i % 2 === 0 ? 'right' : 'left',
+      pick: 'random',
+      seed: baseSeed + 500 + i * 97 + version * 13,
+    });
+  }
+
+  onProgress?.(`Exploring approaches (0/${jobs.length})…`, 0.04);
+  await yieldToUi();
+
+  const scored: Array<{ tour: DoubleCoverTour; score: number }> = [];
+
+  for (let i = 0; i < jobs.length; i++) {
+    const job = jobs[i];
+    onProgress?.(
+      `Exploring approach ${i + 1}/${jobs.length}…`,
+      0.04 + (0.9 * (i + 1)) / jobs.length,
+    );
+    if (i % 4 === 0) await yieldToUi();
+
+    let plan: VeinPlan | null = null;
+    const rng = mulberry32(job.seed);
+
+    if (job.kind === 'contact') {
+      plan = buildContactFlood(graph, pieces, startNode, job.hand, rng);
+    } else if (job.kind === 'greedy') {
+      plan = buildGreedySingleCover(graph, pieces, startNode, job.hand, job.pick, rng);
+    } else {
+      const vein = pathOnSelected(graph, pieceSet, startNode, job.target);
+      if (!vein || vein.length === 0) continue;
+      plan = buildVeinTour(graph, pieces, startNode, vein, job.hand, job.pick, rng);
+    }
+
+    if (!plan || plan.arcs.length === 0) continue;
+    const tour = planToTour(graph, plan, startNode);
+    let score = scoreBakPlan(graph, tour, pieces, planStyle);
+    // Tiny seeded jitter so New version can rotate near-ties.
+    score += rng() * 15;
+    // Simple strongly prefers contact-flood shaped tours (low leave penalty already helps).
+    if (planStyle === 'simple' && job.kind === 'contact') score -= 50000;
+    if (planStyle === 'fast' && job.kind === 'vein' && job.pick === 'short') score *= 0.98;
+    scored.push({ tour, score });
+  }
+
+  onProgress?.('Picking best distinct approach…', 0.97);
+  await yieldToUi();
+  const picked = pickTourVariant(scored, explore);
+  onProgress?.('Route ready', 1);
+  return picked;
+}
+
+/** Sync wrapper — prefer \`buildSingleCoverTourAsync\` in the UI. */
+export function buildSingleCoverTour(
+  graph: RoadGraph,
+  selectedIds: Iterable<string>,
+  requestedStartNode?: number | null,
+  planStyle: PlanStyle = 'auto',
+  explore?: TourExploreOptions,
+): DoubleCoverTour | null {
+  const pieces = selectedPieces(graph, selectedIds);
+  if (pieces.length === 0) return null;
+  const startNode = resolveStartNode(graph, pieces, requestedStartNode);
+  const version = Math.max(0, explore?.version ?? 0);
+  const rng = mulberry32(version * 10007 + 9);
+  const hand: HandBias = version % 2 === 0 ? 'right' : 'left';
+  const plan =
+    planStyle === 'simple'
+      ? buildContactFlood(graph, pieces, startNode, hand, rng)
+      : buildGreedySingleCover(graph, pieces, startNode, hand, planStyle === 'fast' ? 'short' : 'spur', rng);
+  if (!plan || plan.arcs.length === 0) return null;
+  return planToTour(graph, plan, startNode);
+}
