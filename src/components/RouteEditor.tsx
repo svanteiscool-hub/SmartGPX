@@ -2048,7 +2048,8 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         </div>
       </header>
 
-      <div className="route-creator-mode">
+      <div className="route-editor-dock">
+        <div className="route-creator-mode">
         <div className="ui-segmented ui-creator-mode" role="group" aria-label={t('Route creation mode', 'Läge för ruttskapande')}>
           {(['auto', 'manual'] as const).map((id) => (
             <button key={id} type="button" className={routeMode === id ? 'active' : ''}
@@ -2560,6 +2561,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
           <li><span style={{ background: '#b05050' }} /> {t('One-way', 'Enkelriktad')}</li>
         </ul>}
       </aside>
+      </div>
       <div ref={containerRef} className="route-editor-map" />
       <footer className="route-creator-footer">
         <p>

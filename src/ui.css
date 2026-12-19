@@ -618,25 +618,32 @@ button.ui-list-main:active {
   --group-radius: 22px;
   --danger: var(--sr-yellow);
   --danger-tint: color-mix(in srgb, var(--sr-yellow) 16%, var(--sr-black));
+  --float-gap: 12px;
+  --float-radius: 24px;
+  --dock-width: 340px;
   position: fixed;
   inset: 0;
-  display: grid;
-  grid-template: "header header" auto "mode map" auto "panel map" minmax(0, 1fr) "footer footer" auto / 340px minmax(0, 1fr);
+  display: block;
   background: var(--sr-black);
   color: var(--sr-white);
   font-family: var(--font);
 }
 
 .route-creator-header {
-  grid-area: header;
-  position: relative;
+  position: absolute;
+  top: max(var(--float-gap), env(safe-area-inset-top));
+  right: var(--float-gap);
+  left: var(--float-gap);
+  z-index: 2;
   display: flex;
   align-items: center;
   min-height: 64px;
-  padding: max(8px, env(safe-area-inset-top)) 0 8px;
+  padding: 8px 0;
   overflow: hidden;
+  border-radius: var(--float-radius);
   background: var(--sr-black);
   color: var(--sr-white);
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--sr-black) 55%, transparent);
 }
 
 .route-creator-waves {
@@ -720,13 +727,18 @@ button.ui-list-main:active {
 }
 
 .route-creator-footer {
-  grid-area: footer;
-  padding: 8px 16px max(8px, env(safe-area-inset-bottom));
-  border-top: 1px solid var(--editor-line);
+  position: absolute;
+  right: calc(var(--float-gap) + 268px);
+  bottom: var(--float-gap);
+  left: calc(var(--float-gap) + var(--dock-width) + var(--float-gap));
+  z-index: 2;
+  padding: 8px 14px;
+  border-radius: 16px;
   background: var(--sr-black);
   color: var(--sr-gray);
   font-size: 0.75rem;
   line-height: 1.45;
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--sr-black) 50%, transparent);
 }
 
 .route-creator-footer p {
@@ -819,11 +831,24 @@ button.ui-list-main:active {
   min-width: 0;
 }
 
+.route-editor-dock {
+  position: absolute;
+  top: calc(var(--float-gap) + 64px + var(--float-gap));
+  bottom: calc(var(--float-gap) + 52px + var(--float-gap));
+  left: var(--float-gap);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: var(--dock-width);
+  overflow: hidden;
+  border-radius: var(--float-radius);
+  background: var(--sr-black);
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--sr-black) 55%, transparent);
+}
+
 .route-creator-mode {
-  grid-area: mode;
-  padding: 10px 12px;
-  border-right: 1px solid var(--editor-line);
-  border-bottom: 1px solid var(--editor-line);
+  flex: none;
+  padding: 10px 12px 8px;
   background: var(--sr-black);
 }
 
@@ -923,12 +948,12 @@ button.ui-list-main:active {
 }
 
 .route-editor-panel {
-  grid-area: panel;
   position: relative;
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px;
+  padding: 4px 12px 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -939,14 +964,30 @@ button.ui-list-main:active {
   flex-shrink: 0;
 }
 
-.route-editor-panel::after {
-  content: '';
+.route-editor-map,
+.route-editor-map .maplibregl-map {
   position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--editor-line);
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.route-editor .maplibregl-ctrl-top-right {
+  top: calc(var(--float-gap) + 64px + var(--float-gap));
+  right: var(--float-gap);
+}
+
+.route-editor .maplibregl-ctrl-bottom-right {
+  right: var(--float-gap);
+  bottom: var(--float-gap);
+}
+
+.route-editor .maplibregl-ctrl-bottom-left {
+  left: calc(var(--float-gap) + var(--dock-width) + var(--float-gap));
+  bottom: calc(var(--float-gap) + 52px + var(--float-gap));
 }
 
 .ui-editor-language {
@@ -1324,28 +1365,54 @@ button.ui-list-main:active {
   flex-wrap: wrap;
 }
 
-.route-editor-map {
-  grid-area: map;
-  min-width: 0;
-  min-height: 0;
-}
-
 .route-editor-middle-grab .maplibregl-canvas {
   cursor: grabbing !important;
 }
 
 @media (max-width: 650px) {
   .route-editor {
-    grid-template: "header" auto "mode" auto "map" minmax(0, 1fr) "panel" minmax(0, 43%) "footer" auto / minmax(0, 1fr);
+    --float-gap: 8px;
+    --float-radius: 20px;
+    --dock-width: auto;
   }
 
   .route-creator-footer {
-    padding-inline: 12px;
+    right: var(--float-gap);
+    left: var(--float-gap);
+    bottom: var(--float-gap);
+    padding: 7px 10px;
+    font-size: 0.68rem;
   }
 
   .route-creator-header {
     min-height: 56px;
-    padding: max(6px, env(safe-area-inset-top)) 0 6px;
+    padding: 6px 0;
+  }
+
+  .route-editor-dock {
+    top: auto;
+    right: var(--float-gap);
+    bottom: calc(var(--float-gap) + 70px + var(--float-gap));
+    left: var(--float-gap);
+    width: auto;
+    height: min(42vh, 360px);
+  }
+
+  .route-editor .maplibregl-ctrl-top-right {
+    top: calc(var(--float-gap) + 56px + var(--float-gap));
+    right: var(--float-gap);
+  }
+
+  .route-editor .maplibregl-ctrl-bottom-right,
+  .route-editor .maplibregl-ctrl-bottom-left {
+    right: var(--float-gap);
+    left: auto;
+    bottom: calc(var(--float-gap) + 70px + min(42vh, 360px) + var(--float-gap) + 6px);
+  }
+
+  .route-editor .maplibregl-ctrl-bottom-left {
+    right: auto;
+    left: var(--float-gap);
   }
 
   .route-creator-waves {
@@ -1379,15 +1446,10 @@ button.ui-list-main:active {
     padding: 5px 8px;
   }
 
-  .route-creator-mode { padding: 6px 12px; border-right: 0; }
+  .route-creator-mode { padding: 8px 12px 6px; }
 
   .route-editor-panel {
-    padding: 10px 12px 12px;
-    border-top: 1px solid var(--editor-line);
-  }
-
-  .route-editor-panel::after {
-    display: none;
+    padding: 4px 12px 12px;
   }
 }
 
