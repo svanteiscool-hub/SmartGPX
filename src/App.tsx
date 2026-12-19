@@ -435,13 +435,11 @@ function App() {
     }
   }, [screen, actions]);
 
-  if (screen === 'editor' && !IS_NATIVE) {
+  // The website lands in the editor. The unused home screen stays only in the Android shell.
+  if (!IS_NATIVE) {
     return (
       <Suspense fallback={null}>
-        <RouteEditor
-          onBack={() => navigate('home')}
-          onSaveRoute={(route) => actions.importRoute(route)}
-        />
+        <RouteEditor onSaveRoute={(route) => actions.importRoute(route)} />
       </Suspense>
     );
   }

@@ -52,7 +52,7 @@ export function HomeScreen({
         <div className="home-top-bar">
           <div>
             <h1 className="ui-large-title">
-              SmartGPX <span className="ui-build-number">Build: {APP_BUILD}</span>
+              Smart Route GPX <span className="ui-build-number">Build: {APP_BUILD}</span>
             </h1>
             <p className="ui-subtitle">Follow your route — no rerouting</p>
           </div>
