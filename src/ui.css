@@ -616,7 +616,7 @@ button.ui-list-main:active {
   overflow: hidden;
   padding: max(4px, env(safe-area-inset-top)) 16px 10px;
   border-bottom: 1px solid var(--editor-line);
-  background: #f7f8fb;
+  background: var(--editor-surface);
 }
 
 .route-creator-banner-shapes {
@@ -629,11 +629,12 @@ button.ui-list-main:active {
 
 .route-creator-header h1 {
   margin: 0;
-  color: #141820;
+  color: #ffffff;
   font-size: clamp(1.35rem, 3vw, 2rem);
   font-weight: 800;
   letter-spacing: -0.03em;
   line-height: 1.15;
+  text-shadow: 0 1px 2px rgba(8, 16, 28, 0.55);
 }
 
 .route-creator-banner {
@@ -650,20 +651,16 @@ button.ui-list-main:active {
 
 .route-creator-banner-meta {
   margin: 0;
-  color: #243044;
+  color: #f4f7fb;
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.3;
+  text-shadow: 0 1px 2px rgba(8, 16, 28, 0.55);
 }
 
 .route-creator-header .ui-editor-language {
-  color: #243044;
-}
-
-.route-creator-header .ui-editor-language select {
-  border-color: rgba(20, 28, 40, 0.22);
-  background: #ffffff;
-  color: #141820;
+  color: #f4f7fb;
+  text-shadow: 0 1px 2px rgba(8, 16, 28, 0.45);
 }
 
 .route-creator-footer {
@@ -713,12 +710,6 @@ button.ui-list-main:active {
 .route-editor .ui-editor-language select {
   border-radius: 999px;
   background: var(--editor-raised);
-}
-
-.route-editor .route-creator-header .ui-editor-language select {
-  border-color: rgba(20, 28, 40, 0.22);
-  background: #ffffff;
-  color: #141820;
 }
 
 .route-editor .ui-field {
