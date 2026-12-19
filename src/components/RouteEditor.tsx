@@ -43,6 +43,7 @@ import selectIcon from '../assets/editor-select.png';
 import { areaColor, parseManualRoadPoint, parseManualSteps, parsePlanAreas } from '../lib/editorPlanAreas';
 import { connectRoadPoints, lastLegStart, manualVisitSlices, remapManualRoute, reverseLastLeg, roadPointLocation,
   snapRoadPoint, stepBounds, stepGeometry, stepPoint } from '../lib/manualRoute';
+import { applyMainRoadPaint, pickupWithoutMain, streetsForBuild } from '../lib/mainRoadSelection';
 import { shortRoadSelectionGaps } from '../lib/roadSelectionGaps';
 import { Capacitor } from '@capacitor/core';
 import { useGpxFileInput } from '../hooks/useGpxFileInput';
@@ -165,6 +166,7 @@ function loadDraft(): EditorDraft {
       ...empty,
       ...parsed,
       veinMode,
+      selected: [...pickupWithoutMain(parsed.selected ?? [], parsed.mainRoad ?? [])],
       planAreas: parsePlanAreas(parsed.planAreas) ?? [],
       manualSteps: parseManualSteps(parsed.manualSteps) ?? [],
       manualStart: parseManualRoadPoint(parsed.manualStart),
@@ -420,8 +422,9 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
           : new Set(migrateLegacyIds([...ids], baseWays, before ?? first));
         return before ? inheritSelection(before, first, migrated) : new Set(migrated);
       };
-      setSelected(restoreIds(pickup));
-      setMainRoad(restoreIds(main));
+      const restoredMain = restoreIds(main);
+      setSelected(pickupWithoutMain(restoreIds(pickup), restoredMain));
+      setMainRoad(restoredMain);
       setConnectorIds(restoreIds(links));
       if (before && (steps.length || start)) {
         const manual = remapManualRoute(before, first, steps, start);
@@ -472,15 +475,19 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
       if (next.edits) setEdits(next.edits);
       if (next.graph) setGraph(next.graph);
       if (next.selected) {
-        setSelected(next.selected);
-        if (!next.mainRoad) {
-          setMainRoad((prev) => new Set([...prev].filter((id) => next.selected!.has(id))));
-        }
+        const mainForPickup = next.mainRoad ?? cur.mainRoad;
+        setSelected(pickupWithoutMain(next.selected, mainForPickup));
         if (!next.connectorIds) {
-          setConnectorIds((prev) => new Set([...prev].filter((id) => !next.selected!.has(id))));
+          setConnectorIds((prev) => new Set([...prev].filter((id) =>
+            !next.selected!.has(id) && !mainForPickup.has(id))));
         }
       }
-      if (next.mainRoad) setMainRoad(next.mainRoad);
+      if (next.mainRoad) {
+        setMainRoad(next.mainRoad);
+        if (!next.selected) {
+          setSelected((prev) => pickupWithoutMain(prev, next.mainRoad!));
+        }
+      }
       if (next.connectorIds) setConnectorIds(next.connectorIds);
       if (next.startNode !== undefined) setStartNode(next.startNode);
       if (next.planAreas) setPlanAreas(next.planAreas);
@@ -816,19 +823,25 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
 
   const finishEraser = useCallback(
     (brush: LatLon[]) => {
-      const { edits: curEdits, graph: g, selected: sel, baseWays: base } = stateRef.current;
+      const { edits: curEdits, graph: g, selected: sel, mainRoad: main, baseWays: base } = stateRef.current;
       if (!g || !base || brush.length === 0) return;
       const path = brush.length === 1 ? [brush[0], brush[0]] : brush;
       const radiusM = metersPerPixel(path[0].lat) * ERASER_RADIUS_PX;
+      const marked = new Set([...sel, ...main]);
 
-      let nextEdits = cutUnderBrush(curEdits, g, sel, path, radiusM);
+      let nextEdits = cutUnderBrush(curEdits, g, marked, path, radiusM);
       let nextGraph = buildEditedGraph(base, nextEdits);
       let nextSel = inheritSelection(g, nextGraph, sel);
-      for (const id of piecesUnderBrush(nextGraph, nextSel, path, radiusM)) nextSel.delete(id);
+      let nextMain = inheritSelection(g, nextGraph, main);
+      for (const id of piecesUnderBrush(nextGraph, new Set([...nextSel, ...nextMain]), path, radiusM)) {
+        nextSel.delete(id);
+        nextMain.delete(id);
+      }
 
       // A drawn street with nothing selected left is removed entirely.
       const emptyDrawn = nextEdits.drawn.filter(
-        (d) => !(nextGraph.piecesByWay.get(d.id) ?? []).some((i) => nextSel.has(nextGraph.pieces[i].id)),
+        (d) => !(nextGraph.piecesByWay.get(d.id) ?? []).some((i) =>
+          nextSel.has(nextGraph.pieces[i].id) || nextMain.has(nextGraph.pieces[i].id)),
       );
       if (emptyDrawn.length > 0) {
         const gone = new Set(emptyDrawn.map((d) => d.id));
@@ -839,11 +852,12 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         };
         const pruned = buildEditedGraph(base, nextEdits);
         nextSel = inheritSelection(nextGraph, pruned, nextSel);
+        nextMain = inheritSelection(nextGraph, pruned, nextMain);
         nextGraph = pruned;
       }
 
-      if (nextSel.size === sel.size && nextEdits === curEdits) return;
-      commit({ edits: nextEdits, graph: nextGraph, selected: nextSel });
+      if (nextSel.size === sel.size && nextMain.size === main.size && nextEdits === curEdits) return;
+      commit({ edits: nextEdits, graph: nextGraph, selected: nextSel, mainRoad: nextMain });
     },
     [commit, metersPerPixel],
   );
@@ -865,6 +879,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
       await new Promise((r) => setTimeout(r, 30));
       if (!isCurrent()) return;
 
+      const selForBuild = streetsForBuild(sel, veinMode === 'manual' ? mainRoad : []);
       const exploreOpts: TourExploreOptions = {
         version: explore?.version ?? exploreVersion,
         avoidSignature: explore?.avoidSignature ?? undefined,
@@ -880,7 +895,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
           plowMode === 'back'
             ? await buildSingleCoverTourAsync(
                 g,
-                sel,
+                selForBuild,
                 start,
                 (_, progress01) => {
                   if (isCurrent()) setPlanProgress(progress01);
@@ -895,7 +910,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
                 setPlanProgress(0.6);
                 await new Promise((r) => setTimeout(r, 20));
                 if (!isCurrent()) return null;
-                const tour = buildDoubleCoverTour(g, sel, start, undefined, exploreOpts);
+                const tour = buildDoubleCoverTour(g, selForBuild, start, undefined, exploreOpts);
                 setPlanProgress(1);
                 return tour;
               })();
@@ -952,12 +967,13 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
   /** Put the start exactly where clicked/dropped on a selected street. Works any time. */
   const placeStart = useCallback(
     (lat: number, lon: number) => {
-      const { edits: curEdits, graph: g, selected: sel, baseWays: base } = stateRef.current;
+      const { edits: curEdits, graph: g, selected: sel, mainRoad: main, baseWays: base } = stateRef.current;
       if (!g || !base) return;
       const toleranceM = metersPerPixel(lat) * START_SNAP_PX;
+      const marked = streetsForBuild(sel, main);
       let nearest: StreetPiece | null = null;
       let nearestDist = toleranceM;
-      for (const id of sel) {
+      for (const id of marked) {
         const piece = g.getPiece(id);
         if (!piece) continue;
         const d = distanceToPolyline(lat, lon, piece.points);
@@ -970,6 +986,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
       let nextEdits = curEdits;
       let nextGraph = g;
       let nextSel: Set<string> = new Set(sel);
+      let nextMain: Set<string> = new Set(main);
       let node: number | null;
       if (nearest) {
         const cut = cutPieceAt(curEdits, nearest, lat, lon);
@@ -978,9 +995,10 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
           nextEdits = cut.edits;
           nextGraph = buildEditedGraph(base, nextEdits);
           nextSel = inheritSelection(g, nextGraph, sel);
+          nextMain = inheritSelection(g, nextGraph, main);
         }
       } else {
-        node = nearestSelectedNode(g, sel, lat, lon);
+        node = nearestSelectedNode(g, marked, lat, lon);
       }
       if (node === null) {
         setNotice(t('Select streets before setting the start.', 'Välj gator innan du anger start.'));
@@ -989,7 +1007,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
 
       const hadRoute = builtRef.current !== null;
       setNotice(null);
-      commit({ edits: nextEdits, graph: nextGraph, selected: nextSel, startNode: node });
+      commit({ edits: nextEdits, graph: nextGraph, selected: nextSel, mainRoad: nextMain, startNode: node });
       if (hadRoute) void runBuild(nextGraph, nextSel, node, false);
     },
     [commit, metersPerPixel, runBuild, t],
@@ -1101,15 +1119,8 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         }
         setNotice(null);
         const { mainRoad: main } = stateRef.current;
-        const nextSel = new Set(sel);
-        const nextMain = new Set(main);
-        if (nextMain.has(piece.id)) {
-          nextMain.delete(piece.id);
-        } else {
-          nextSel.add(piece.id);
-          nextMain.add(piece.id);
-        }
-        commit({ selected: nextSel, mainRoad: nextMain });
+        const painted = applyMainRoadPaint(sel, main, [piece.id], !main.has(piece.id));
+        commit({ selected: painted.selected, mainRoad: painted.mainRoad });
         setBuilt(null);
         return;
       }
@@ -1124,18 +1135,20 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         return;
       }
       setNotice(null);
-      const next = new Set(sel);
       const { mainRoad: main, connectorIds: connectors } = stateRef.current;
-      const nextMain = new Set(main);
+      if (main.has(piece.id)) {
+        setNotice(t('This stretch is the pink main road. Use Main road to unpaint it.',
+          'Den här delsträckan är den rosa huvudvägen. Använd Huvudväg för att ta bort den.'));
+        return;
+      }
+      const next = new Set(sel);
       const nextConnectors = new Set(connectors);
-      if (next.has(piece.id)) {
-        next.delete(piece.id);
-        nextMain.delete(piece.id);
-      } else {
+      if (next.has(piece.id)) next.delete(piece.id);
+      else {
         next.add(piece.id);
         nextConnectors.delete(piece.id);
       }
-      commit({ selected: next, mainRoad: nextMain, connectorIds: nextConnectors });
+      commit({ selected: next, connectorIds: nextConnectors });
     };
 
     const onDoubleClick = (e: maplibregl.MapMouseEvent) => {
@@ -1145,19 +1158,16 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
       const piece = g.nearestPiece(e.lngLat.lat, e.lngLat.lng, clickToleranceM(e.lngLat.lat));
       if (!piece || piece.oneway !== 0) return;
       if (toolRef.current === 'main') {
-        const nextSel = new Set(sel);
-        const nextMain = new Set(main);
-        for (const p of wholeStreet(g, piece)) {
-          nextSel.add(p.id);
-          nextMain.add(p.id);
-        }
-        commit({ selected: nextSel, mainRoad: nextMain });
+        const painted = applyMainRoadPaint(sel, main, wholeStreet(g, piece).map((p) => p.id), true);
+        commit({ selected: painted.selected, mainRoad: painted.mainRoad });
         setBuilt(null);
         return;
       }
       if (toolRef.current !== 'select') return;
       const next = new Set(sel);
-      for (const p of wholeStreet(g, piece)) next.add(p.id);
+      for (const p of wholeStreet(g, piece)) {
+        if (!main.has(p.id)) next.add(p.id);
+      }
       commit({ selected: next });
     };
 
@@ -1521,8 +1531,8 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         // Planned red/white links are not omitted pickups — keep them out of gap marks.
         // Before build, only the user's selection is covered so tiny missed pieces stay marked.
         const ids = built
-          ? new Set([...selected, ...connectorIds, ...(built.tour.connectorPieceIds ?? [])])
-          : selected;
+          ? new Set([...selected, ...mainRoad, ...connectorIds, ...(built.tour.connectorPieceIds ?? [])])
+          : new Set([...selected, ...mainRoad]);
         gaps = shortRoadSelectionGaps(graph, [...ids].map((pieceId) => ({ pieceId, from: 0, to: 1 })));
       }
     }
@@ -1532,7 +1542,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
     });
     lines.setData(collection(gaps.map(({ points: gapPoints, lengthM }) =>
       lineFeature(gapPoints, { lengthM }))));
-  }, [built, connectorIds, graph, isSimulating, manualArcs, manualSteps, mapReady, routeMode, selected]);
+  }, [built, connectorIds, graph, isSimulating, mainRoad, manualArcs, manualSteps, mapReady, routeMode, selected]);
   const timesDriven = useMemo(
     () => (tour && currentArc >= 0 ? timesDrivenBefore(tour, currentArc) : new Map<number, number>()),
     [tour, currentArc],
@@ -1571,20 +1581,20 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
     setExploreVersion(0);
     lastTourSigRef.current = null;
     void runBuild(graph, selected, startNode, true, { version: 0 });
-  }, [graph, selected, startNode, runBuild, planning]);
+  }, [graph, selected, mainRoad, startNode, runBuild, planning]);
 
   const handleNewVersion = useCallback(() => {
-    if (!graph || planning || selected.size === 0) return;
+    if (!graph || planning || (selected.size === 0 && mainRoad.size === 0)) return;
     const next = exploreVersion + 1;
     setExploreVersion(next);
     void runBuild(graph, selected, startNode, true, {
       version: next,
       avoidSignature: lastTourSigRef.current ?? undefined,
     });
-  }, [graph, selected, startNode, runBuild, planning, exploreVersion]);
+  }, [graph, selected, mainRoad, startNode, runBuild, planning, exploreVersion]);
 
   const handleClear = useCallback(() => {
-    if (selected.size === 0 && edits.drawn.length === 0 && planAreas.length === 0) return;
+    if (selected.size === 0 && mainRoad.size === 0 && edits.drawn.length === 0 && planAreas.length === 0) return;
     if (!window.confirm(t('Clear all selected streets, drawn streets, and areas?',
       'Rensa alla valda gator, ritade gator och områden?'))) return;
     commit({
@@ -1597,7 +1607,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
       planAreas: [],
     });
     setNotice(null);
-  }, [selected.size, edits.drawn.length, planAreas.length, baseWays, commit, t]);
+  }, [selected.size, mainRoad.size, edits.drawn.length, planAreas.length, baseWays, commit, t]);
 
   const applyGpxToEditor = useCallback(
     (
@@ -1683,9 +1693,10 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
       // Connectors must never be treated as bin-collection selection.
       const connectorSet = new Set(connectorList);
       selectedList = selectedList.filter((id) => !connectorSet.has(id));
-      mainList = mainList.filter((id) => !connectorSet.has(id) && selectedList.includes(id));
+      mainList = mainList.filter((id) => !connectorSet.has(id));
+      selectedList = [...pickupWithoutMain(selectedList, mainList)];
 
-      if (selectedList.length === 0) {
+      if (selectedList.length === 0 && mainList.length === 0) {
         setNotice(t('Could not match that GPX to loaded streets. Check the municipality and try again.',
           'GPX-filen kunde inte matchas mot kartan. Kontrollera kommunen och försök igen.'));
         return;
@@ -1833,8 +1844,8 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
     pen: t('Draw a missing street. Start or end the line on an existing street.',
       'Rita en gata som saknas. Börja eller sluta linjen på en befintlig gata.'),
     eraser: t('Drag over the part of a street you want to exclude.', 'Dra över den del av gatan som ska hoppas över.'),
-    main: t('Click street segments to paint the pink main road. Double-click to mark a whole street.',
-      'Klicka på delsträckor för att måla huvudvägen rosa. Dubbelklicka för att markera hela gatan.'),
+    main: t('Click street segments to paint the pink main road. Painting replaces a blue selection. Double-click to mark a whole street.',
+      'Klicka på delsträckor för att måla huvudvägen rosa. Målningen ersätter ett blått urval. Dubbelklicka för att markera hela gatan.'),
     area: t('Draw around a neighborhood. Reorder areas below.', 'Rita runt ett kvarter. Ändra ordning nedan.'),
     start: t('Click a selected street or drag the green start marker.',
       'Klicka på en vald gata eller dra den gröna startmarkören.'),
@@ -2188,7 +2199,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
           type="button"
           className="ui-button ui-button-filled"
           onClick={handleBuild}
-          disabled={!graph || selected.size === 0 || planning}
+          disabled={!graph || (selected.size === 0 && mainRoad.size === 0) || planning}
         >
           {planning
             ? t('Planning…', 'Planerar…')
@@ -2202,7 +2213,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
           type="button"
           className="ui-button ui-button-tinted"
           onClick={handleNewVersion}
-          disabled={!graph || selected.size === 0 || planning}
+          disabled={!graph || (selected.size === 0 && mainRoad.size === 0) || planning}
         >
           {planning ? t('Planning…', 'Planerar…') : exploreVersion > 0
             ? t(`New version (${exploreVersion + 1})`, `Ny version (${exploreVersion + 1})`)
@@ -2303,7 +2314,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
                   veinMode: routeMode === 'auto' ? veinMode : undefined,
                   coverageSegments,
                   selectedIds: routeMode === 'manual' ? [...new Set(manualSteps.map((step) => step.pieceId))]
-                    : [...selected].filter((id) => !exportConnectors.includes(id)),
+                    : streetsForBuild(selected, mainRoad).filter((id) => !exportConnectors.includes(id)),
                   connectorIds: exportConnectors,
                   mainRoadIds: routeMode === 'auto' ? [...mainRoad] : undefined,
                   planAreas: routeMode === 'auto' ? planAreas : undefined,

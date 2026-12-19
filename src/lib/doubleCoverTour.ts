@@ -123,6 +123,36 @@ function selectedPieces(graph: RoadGraph, selectedIds: Iterable<string>): number
   return pieces;
 }
 
+/** Painted main-road pieces stay in the tour even after they override blue selection. */
+function withManualMainPieces(
+  graph: RoadGraph,
+  pieces: number[],
+  explore: TourExploreOptions | undefined,
+): number[] {
+  const veinMode = explore?.veinMode ?? (explore?.manualVeinIds?.length ? 'manual' : 'auto');
+  if (veinMode !== 'manual' || !explore?.manualVeinIds?.length) return pieces;
+  const next = new Set(pieces);
+  for (const id of explore.manualVeinIds) {
+    const piece = graph.getPiece(id);
+    if (piece && piece.oneway === 0) next.add(piece.index);
+  }
+  return [...next];
+}
+
+function manualPaintedPieces(
+  graph: RoadGraph,
+  areaPieces: number[],
+  explore: TourExploreOptions | undefined,
+): Set<number> | undefined {
+  const veinMode = explore?.veinMode ?? (explore?.manualVeinIds?.length ? 'manual' : 'auto');
+  if (veinMode !== 'manual' || !explore?.manualVeinIds?.length) return undefined;
+  const ids = new Set(explore.manualVeinIds);
+  const painted = new Set(
+    areaPieces.filter((index) => ids.has(graph.pieces[index].id) && graph.pieces[index].oneway === 0),
+  );
+  return painted.size > 0 ? painted : undefined;
+}
+
 /** Closest intersection/end node of a selected piece to a clicked point. */
 export function nearestSelectedNode(
   graph: RoadGraph,
@@ -533,18 +563,24 @@ function buildAlongMainVeinRslb(
   startNode: number,
   veinArcs: number[],
   cover: CoverMode,
+  paintedMain?: ReadonlySet<number>,
 ): { arcs: number[]; transit: number[]; connectorPieces: Set<number>; unreachablePieceIds: string[] } | null {
   if (veinArcs.length === 0 || pieces.length === 0) return null;
 
   const selected = new Set(pieces);
-  const veinPieces = new Set(veinArcs.map(arcPiece));
+  const pathPieces = new Set(veinArcs.map(arcPiece));
+  // Every painted main-road piece is a wall, including branches the longest
+  // path did not use. Those leftovers must not become ordinary through-streets.
+  const veinPieces = paintedMain && paintedMain.size > 0 ? new Set(paintedMain) : pathPieces;
+  for (const piece of pathPieces) veinPieces.add(piece);
   const pending = new Set(pieces.filter((piece) =>
     !veinPieces.has(piece) && graph.pieces[piece].oneway === 0));
   const veinNodes = new Set<number>();
-  for (const veinArc of veinArcs) {
-    veinNodes.add(graph.arcStart(veinArc));
-    veinNodes.add(graph.arcEnd(veinArc));
+  for (const piece of veinPieces) {
+    veinNodes.add(graph.pieces[piece].fromNode);
+    veinNodes.add(graph.pieces[piece].toNode);
   }
+  const unusedPainted = new Set([...veinPieces].filter((piece) => !pathPieces.has(piece)));
 
   const connectorPieces = new Set<number>();
   const arcs: number[] = [];
@@ -570,6 +606,29 @@ function buildAlongMainVeinRslb(
   const service = (edges: ReturnType<typeof collectPocket>, heading: number) => {
     append(planPocketCircuit(graph, edges, cover, heading));
     for (const { arc } of edges) pending.delete(arcPiece(arc));
+  };
+  const serviceAllPockets = (heading: number) => {
+    for (const arc of graph.outgoingArcs(node)) {
+      if (!pending.has(arcPiece(arc))) continue;
+      service(collectPocket(graph, node, pending, veinNodes, arc), heading);
+    }
+  };
+  const coverPaintedBranches = (heading: number) => {
+    const from = node;
+    const entries = graph.outgoingArcs(from)
+      .filter((arc) => unusedPainted.has(arcPiece(arc)) && graph.arcAllowed(arc))
+      .sort((a, b) => a - b);
+    for (const arc of entries) {
+      if (!unusedPainted.has(arcPiece(arc)) || node !== from) continue;
+      unusedPainted.delete(arcPiece(arc));
+      append([arc]);
+      const arrived = graph.arcEndBearing(arc);
+      coverPaintedBranches(arrived);
+      serviceAllPockets(arrived);
+      if (node !== graph.arcEnd(arc)) return;
+      append([arcReverse(arc)]);
+    }
+    void heading;
   };
   const visits = [
     { heading: graph.arcStartBearing(veinArcs[0]), next: veinArcs[0] },
@@ -613,7 +672,29 @@ function buildAlongMainVeinRslb(
         service(collectPocket(graph, node, pending, veinNodes, arc), heading);
       }
     }
+    coverPaintedBranches(heading);
     if (next >= 0) append([next]);
+  }
+
+  while (unusedPainted.size > 0) {
+    const targets = new Set<number>();
+    for (const piece of unusedPainted) {
+      targets.add(graph.pieces[piece].fromNode);
+      targets.add(graph.pieces[piece].toNode);
+    }
+    const out = findPathShortestSoftUTurn(graph, node, arcs.at(-1) ?? -1,
+      (n) => targets.has(n), new Set(),
+      (arc) => unusedPainted.has(arcPiece(arc)), (arc) => selected.has(arcPiece(arc)));
+    if (!out?.length) break;
+    append(out, true);
+    const before = unusedPainted.size;
+    coverPaintedBranches(arcs.length ? graph.arcEndBearing(arcs.at(-1)!) : 0);
+    serviceAllPockets(arcs.length ? graph.arcEndBearing(arcs.at(-1)!) : 0);
+    const back = findPathShortestSoftUTurn(graph, node, arcs.at(-1) ?? -1,
+      (n) => n === graph.arcStart(out[0]), new Set(),
+      (arc) => unusedPainted.has(arcPiece(arc)), (arc) => selected.has(arcPiece(arc)));
+    if (back?.length) append(back, true);
+    if (unusedPainted.size === before) break;
   }
 
   // A genuinely separate selection may need a connector. Plan the connector
@@ -650,10 +731,22 @@ function buildAlongMainVeinRslb(
       travelCost, UTURN_SOFT_PENALTY_S);
     return back ? { out, back, end } : null;
   };
+  const relocated = new Set<number>();
   while (pending.size > 0) {
     const link = hasWork(node) ? { out: [], back: [], end: node } :
       islandLink(false) ?? islandLink(true);
-    if (!link) break;
+    if (!link) {
+      // Stay on the painted main road until a junction can reach the island
+      // without entering the main road at one node and leaving at another.
+      if (relocated.has(node)) break;
+      relocated.add(node);
+      const hop = findPathShortestSoftUTurn(graph, node, arcs.at(-1) ?? -1,
+        (n) => n !== node && veinNodes.has(n) && !relocated.has(n), new Set(),
+        (arc) => !veinPieces.has(arcPiece(arc)), (arc) => selected.has(arcPiece(arc)));
+      if (!hop?.length) break;
+      append(hop, true);
+      continue;
+    }
     const entry = veinNodes.has(link.end)
       ? graph.outgoingArcs(link.end).find((arc) => pending.has(arcPiece(arc)))
       : undefined;
@@ -664,8 +757,10 @@ function buildAlongMainVeinRslb(
     service(edges, arrival === undefined ? 0 : graph.arcEndBearing(arrival));
     append(link.back, true);
   }
+  const driven = new Set(arcs.map(arcPiece));
   const unreachablePieceIds = pieces
-    .filter((piece) => pending.has(piece) || graph.pieces[piece].oneway !== 0)
+    .filter((piece) => pending.has(piece) || graph.pieces[piece].oneway !== 0 ||
+      (veinPieces.has(piece) && !driven.has(piece)))
     .map((piece) => graph.pieces[piece].id);
   return { arcs, transit, connectorPieces, unreachablePieceIds };
 }
@@ -757,7 +852,9 @@ function buildOrderedAreasTour(
       continue;
     }
 
-    const plan = buildAlongMainVeinRslb(graph, areaPieces, areaStart, veinArcs, cover);
+    const plan = buildAlongMainVeinRslb(
+      graph, areaPieces, areaStart, veinArcs, cover, manualPaintedPieces(graph, areaPieces, explore),
+    );
     if (!plan || plan.arcs.length === 0) {
       allUnreachable.push(...areaPieces.map((i) => graph.pieces[i].id));
       continue;
@@ -803,9 +900,10 @@ export function buildDoubleCoverTour(
   explore?: TourExploreOptions,
 ): DoubleCoverTour | null {
   const { pieces, skippedOnewayIds } = drivableSelection(graph, selectedIds);
-  if (pieces.length === 0) return null;
-  const startNode = resolveStartNode(graph, pieces, requestedStartNode);
-  return buildOrderedAreasTour(graph, pieces, startNode, 'side', explore, skippedOnewayIds);
+  const withMain = withManualMainPieces(graph, pieces, explore);
+  if (withMain.length === 0) return null;
+  const startNode = resolveStartNode(graph, withMain, requestedStartNode);
+  return buildOrderedAreasTour(graph, withMain, startNode, 'side', explore, skippedOnewayIds);
 }
 
 export async function buildSingleCoverTourAsync(
@@ -816,7 +914,7 @@ export async function buildSingleCoverTourAsync(
   _planStyle?: unknown,
   explore?: TourExploreOptions,
 ): Promise<DoubleCoverTour | null> {
-  const pieces = selectedPieces(graph, selectedIds);
+  const pieces = withManualMainPieces(graph, selectedPieces(graph, selectedIds), explore);
   if (pieces.length === 0) return null;
   onProgress?.('Building RSLB route…', 0.2);
   await yieldToUi();
@@ -835,7 +933,7 @@ export function buildSingleCoverTour(
   _planStyle?: unknown,
   explore?: TourExploreOptions,
 ): DoubleCoverTour | null {
-  const pieces = selectedPieces(graph, selectedIds);
+  const pieces = withManualMainPieces(graph, selectedPieces(graph, selectedIds), explore);
   if (pieces.length === 0) return null;
   const startNode = resolveStartNode(graph, pieces, requestedStartNode);
   return buildOrderedAreasTour(graph, pieces, startNode, 'back', explore, []);
