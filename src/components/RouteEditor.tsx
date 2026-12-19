@@ -2052,7 +2052,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         <div className="route-creator-mode">
         <div className="ui-segmented ui-creator-mode" role="group" aria-label={t('Route creation mode', 'Läge för ruttskapande')}>
           {(['auto', 'manual'] as const).map((id) => (
-            <button key={id} type="button" className={routeMode === id ? 'active' : ''}
+            <button key={id} type="button" className={`${routeMode === id ? 'active' : ''}${id === 'manual' ? ' ui-manual-mode' : ''}`}
               aria-pressed={routeMode === id}
               onClick={() => {
                 if (routeMode === id) return;
@@ -2137,6 +2137,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
                 {t('Watch demo', 'Visa demo')}
               </button>
             </div>
+            <div className="ui-panel-block">
             <div className="ui-segmented ui-editor-tools" role="group" aria-label={t('Manual tools', 'Manuella verktyg')}>
               <button type="button" className={tool === 'drive' ? 'active' : ''} aria-pressed={tool === 'drive'}
                 onClick={() => { setTool('drive'); setNotice(null); }}>{t('Route points', 'Ruttpunkter')}</button>
@@ -2149,28 +2150,32 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
                 {t('One direction', 'En riktning')}
               </button>
             </div>
-            {tool === 'oneway' && <p className="ui-notice" role="status">{toolHelp.oneway}</p>}
-            {tool === 'pen' && <p className="ui-notice" role="status">{t(
-              'Draw the missing road. Start or end the line on an existing street to connect it.',
-              'Rita vägen som saknas. Börja eller sluta på en befintlig gata så att vägen ansluts.')}</p>}
-            <ol className="ui-manual-steps">
-              <li aria-current={graph && tool === 'drive' && !manualStart ? 'step' : undefined}>
-                {t('Tap the street where you want to start.', 'Tryck på gatan där du vill börja.')}
-              </li>
-              <li aria-current={graph && tool === 'drive' && manualStart ? 'step' : undefined}>
-                {t('Tap your next point. Keep tapping to extend the route.', 'Tryck på nästa punkt. Fortsätt trycka för att förlänga rutten.')}
-              </li>
-              <li>{t('Preview, then save or download.', 'Förhandsvisa och spara eller ladda ner.')}</li>
-            </ol>
-            <p className="ui-footnote">{t('Tap both ends of a street to connect it in one go. The arrow shows the route’s end and direction.',
-              'Tryck vid gatans båda ändar för att ansluta hela gatan. Pilen visar ruttens slut och färdriktning.')}</p>
-            <p className="ui-footnote">{t('Hold the mouse wheel and drag to pan with any tool.',
-              'Håll ned mushjulet och dra för att flytta kartan med valfritt verktyg.')}</p>
+            </div>
+            <details className="ui-instructions">
+              <summary>{t('Instructions', 'Instruktioner')}</summary>
+              <ol className="ui-manual-steps">
+                <li aria-current={graph && tool === 'drive' && !manualStart ? 'step' : undefined}>
+                  {t('Tap the street where you want to start.', 'Tryck på gatan där du vill börja.')}
+                </li>
+                <li aria-current={graph && tool === 'drive' && manualStart ? 'step' : undefined}>
+                  {t('Tap your next point. Keep tapping to extend the route.', 'Tryck på nästa punkt. Fortsätt trycka för att förlänga rutten.')}
+                </li>
+                <li>{t('Preview, then save or download.', 'Förhandsvisa och spara eller ladda ner.')}</li>
+              </ol>
+              <p className="ui-footnote">{t('Route points: tap the street where you want to start, then keep tapping to extend the route. Tap both ends of a street to connect it in one go. The arrow shows the route’s end and direction.',
+                'Ruttpunkter: tryck på gatan där du vill börja och fortsätt trycka för att förlänga rutten. Tryck vid gatans båda ändar för att ansluta hela gatan. Pilen visar ruttens slut och färdriktning.')}</p>
+              <p className="ui-footnote">{t('Pen: draw the missing road. Start or end the line on an existing street to connect it.',
+                'Penna: rita vägen som saknas. Börja eller sluta på en befintlig gata så att vägen ansluts.')}</p>
+              <p className="ui-footnote">{toolHelp.oneway}</p>
+              <p className="ui-footnote">{t('Hold the mouse wheel and drag to pan with any tool.',
+                'Håll ned mushjulet och dra för att flytta kartan med valfritt verktyg.')}</p>
+            </details>
             {manualStart && <p className="ui-footnote" aria-live="polite">
               {lastStep ? t(`Connections: ${manualSteps.filter((s) => s.endOfLeg !== false).length}`,
                 `Anslutningar: ${manualSteps.filter((s) => s.endOfLeg !== false).length}`)
                 : t('Start set. Tap your next point.', 'Starten är vald. Tryck på nästa punkt.')}
             </p>}
+            <div className="ui-panel-block ui-panel-actions">
             <div className="ui-manual-actions">
               <button type="button" className="ui-button ui-button-tinted" disabled={!returnLeg.length}
                 onClick={() => updateManual([...manualSteps, ...returnLeg])}>
@@ -2197,6 +2202,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
                 setIsPlaying(false);
                 setNotice(null);
               }}>{t('Preview route', 'Förhandsvisa rutten')}</button>
+            </div>
             {notice && <p className="ui-notice" role="status">{notice}</p>}
             <ul className="route-editor-legend ui-manual-legend">
               <li><span style={{ background: MANUAL_PATH_COLOR }} /> {t('One pass', 'En körning')}</li>
@@ -2323,6 +2329,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         </div>
 
         {routeMode === 'auto' && <>
+        <div className="ui-panel-block ui-panel-tools">
         <div className="ui-manual-heading">
           <h2 className="ui-section-header">{t('Map tools', 'Kartverktyg')}</h2>
         </div>
@@ -2347,6 +2354,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
               <span>{label}</span>
             </button>
           ))}
+        </div>
         </div>
         <p className="ui-footnote">
           {toolHelp[tool]}{' '}
@@ -2386,6 +2394,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
           </button>
         </div>
 
+        <div className="ui-panel-block ui-panel-actions">
         <button
           type="button"
           className="ui-button ui-button-filled"
@@ -2410,6 +2419,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
             ? t(`New version (${exploreVersion + 1})`, `Ny version (${exploreVersion + 1})`)
             : t('New version', 'Ny version')}
         </button>
+        </div>
         <p className="ui-footnote">
           {t('New version tries a different main road. Side streets still follow Right → Straight → Left → Back.',
             'En ny version provar en annan huvudväg. Sidogator följer fortfarande Höger → Rakt fram → Vänster → Tillbaka.')}

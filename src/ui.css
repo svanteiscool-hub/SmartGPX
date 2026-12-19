@@ -773,11 +773,26 @@ button.ui-list-main:active {
 .route-editor .ui-button-tinted {
   background: var(--sr-navy);
   color: var(--sr-white);
+  border: 1px solid var(--sr-gray);
+}
+
+.route-editor-panel .ui-section .ui-button-tinted,
+.route-editor-panel .ui-group .ui-button-tinted,
+.route-editor-panel .ui-panel-block .ui-button-tinted {
+  background: var(--sr-black);
+  color: var(--sr-white);
+  border: 1px solid var(--sr-gray);
 }
 
 .route-editor .ui-button-plain {
   color: var(--sr-blue);
   font-weight: 700;
+}
+
+.route-editor .route-editor-panel .ui-button-plain {
+  background: var(--sr-black);
+  color: var(--sr-white);
+  border: 1px solid var(--sr-gray);
 }
 
 .route-editor .ui-segmented {
@@ -798,7 +813,7 @@ button.ui-list-main:active {
 }
 
 .route-editor .ui-editor-tool-cluster button {
-  border: none;
+  border: 1px solid var(--sr-gray);
   border-radius: 20px;
   background: var(--sr-black);
 }
@@ -808,14 +823,16 @@ button.ui-list-main:active {
   background: var(--editor-raised);
 }
 
-.route-editor .ui-field {
-  border-radius: 16px;
-  background: var(--sr-black);
-}
-
 .route-editor .ui-group {
+  border: 1px solid var(--sr-gray);
   border-radius: 22px;
   background: var(--sr-navy);
+}
+
+.route-editor .ui-field {
+  border: 1px solid var(--sr-gray);
+  border-radius: 16px;
+  background: var(--sr-black);
 }
 
 .route-editor .ui-notice {
@@ -949,6 +966,11 @@ button.ui-list-main:active {
   color: var(--sr-white);
 }
 
+.ui-creator-mode.ui-segmented button.ui-manual-mode.active {
+  background: var(--sr-yellow);
+  color: var(--sr-navy);
+}
+
 .route-editor-panel {
   position: relative;
   flex: 1 1 auto;
@@ -1065,23 +1087,58 @@ button.ui-list-main:active {
 }
 
 .route-editor-panel .ui-section,
-.route-editor-panel > .ui-manual-heading {
+.route-editor-panel > .ui-manual-heading,
+.route-editor-panel .ui-panel-block {
   margin-top: 0;
   padding: 14px 12px 12px;
+  border: 1px solid var(--sr-gray);
   border-radius: 24px;
   background: var(--sr-navy);
 }
 
-.route-editor-panel > .ui-manual-heading {
-  padding-bottom: 4px;
-  border-radius: 24px 24px 0 0;
+.route-editor-panel .ui-panel-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
-.route-editor-panel > .ui-editor-tool-cluster {
-  margin-top: -10px;
-  padding: 0 12px 12px;
-  border-radius: 0 0 24px 24px;
-  background: var(--sr-navy);
+.route-editor-panel .ui-panel-tools .ui-manual-heading,
+.route-editor-panel .ui-panel-tools .ui-editor-tool-cluster {
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.route-editor-panel .ui-instructions {
+  padding: 10px 12px;
+  border: 1px solid var(--sr-gray);
+  border-radius: 18px;
+  background: var(--sr-black);
+  color: var(--sr-white);
+}
+
+.route-editor-panel .ui-instructions summary {
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--sr-white);
+}
+
+.route-editor-panel .ui-instructions summary::marker,
+.route-editor-panel .ui-instructions summary::-webkit-details-marker {
+  color: var(--sr-white);
+}
+
+.route-editor-panel .ui-instructions[open] summary {
+  margin-bottom: 8px;
+}
+
+.route-editor-panel .ui-instructions .ui-footnote,
+.route-editor-panel .ui-instructions .ui-manual-steps {
+  padding-inline: 0;
+  color: var(--sr-white);
 }
 
 .route-editor-panel .ui-section-header {
