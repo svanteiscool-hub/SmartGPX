@@ -592,49 +592,122 @@ button.ui-list-main:active {
 /* ── Route editor ── */
 
 .route-editor {
+  --editor-bg: #12141a;
+  --editor-surface: #1a1d26;
+  --editor-raised: #242833;
+  --editor-line: rgba(255, 255, 255, 0.1);
+  --editor-focus: #e0b33a;
   position: fixed;
   inset: 0;
   display: grid;
-  grid-template: "header header" auto "mode map" auto "panel map" minmax(0, 1fr) / 340px minmax(0, 1fr);
-  background: var(--bg-primary);
+  grid-template: "header header" auto "mode map" auto "panel map" minmax(0, 1fr) "footer footer" auto / 340px minmax(0, 1fr);
+  background: var(--editor-bg);
   color: var(--text-primary);
   font-family: var(--font);
 }
 
 .route-creator-header {
   grid-area: header;
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 5px 16px;
   align-items: center;
+  overflow: hidden;
   padding: max(4px, env(safe-area-inset-top)) 16px 10px;
-  border-bottom: 1px solid var(--separator);
+  border-bottom: 1px solid var(--editor-line);
+  background: var(--editor-surface);
+}
+
+.route-creator-banner-shapes {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 68px;
+  pointer-events: none;
 }
 
 .route-creator-header h1 {
   margin: 0;
   font-size: clamp(1.35rem, 3vw, 2rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
   line-height: 1.15;
 }
 
 .route-creator-banner {
+  position: relative;
+  z-index: 1;
   display: grid;
   gap: 4px;
 }
 
-.route-creator-banner-meta,
-.route-creator-banner-legal {
+.route-creator-banner-meta {
   margin: 0;
   color: var(--text-secondary);
   font-size: 0.8125rem;
   line-height: 1.35;
 }
 
-.route-creator-banner-legal {
-  color: var(--text-tertiary);
+.route-creator-footer {
+  grid-area: footer;
+  padding: 8px 16px max(8px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--editor-line);
+  background: #0e1015;
+  color: #a7adba;
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.route-creator-footer p {
+  margin: 0;
+}
+
+.route-creator-footer a {
+  color: #8eb8f2;
+}
+
+.route-editor button:focus-visible,
+.route-editor select:focus-visible,
+.route-editor a:focus-visible,
+.route-editor input:focus-visible {
+  outline: 2px solid var(--editor-focus);
+  outline-offset: 2px;
+}
+
+.route-editor .ui-button {
+  border-radius: 999px;
+}
+
+.route-editor .ui-segmented {
+  border-radius: 999px;
+  background: var(--editor-raised);
+}
+
+.route-editor .ui-segmented button {
+  border-radius: 999px;
+}
+
+.route-editor .ui-editor-tool-cluster button {
+  border-radius: 16px;
+  background: var(--editor-raised);
+}
+
+.route-editor .ui-editor-language select {
+  border-radius: 999px;
+  background: var(--editor-raised);
+}
+
+.route-editor .ui-field {
+  border-radius: 12px;
+  background: var(--editor-raised);
 }
 
 .route-creator-header .ui-nav {
+  position: relative;
+  z-index: 1;
   grid-column: 1 / -1;
   justify-content: space-between;
   flex-wrap: wrap;
@@ -653,6 +726,7 @@ button.ui-list-main:active {
   padding: 8px 20px;
   border-right: 1px solid var(--separator);
   border-bottom: 1px solid var(--separator);
+  background: var(--editor-surface);
 }
 
 .ui-editor-tools button {
@@ -775,7 +849,7 @@ button.ui-list-main:active {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  background: var(--bg-primary);
+  background: var(--editor-bg);
 }
 
 .route-editor-panel > * {
@@ -1140,7 +1214,11 @@ button.ui-list-main:active {
 
 @media (max-width: 650px) {
   .route-editor {
-    grid-template: "header" auto "mode" auto "map" minmax(0, 1fr) "panel" minmax(0, 43%) / minmax(0, 1fr);
+    grid-template: "header" auto "mode" auto "map" minmax(0, 1fr) "panel" minmax(0, 43%) "footer" auto / minmax(0, 1fr);
+  }
+
+  .route-creator-footer {
+    padding-inline: 12px;
   }
 
   .route-creator-header {
@@ -1156,7 +1234,7 @@ button.ui-list-main:active {
   .route-creator-mode { padding: 5px 12px; border-right: 0; }
 
   .route-editor-panel {
-    padding: 10px 12px max(16px, env(safe-area-inset-bottom));
+    padding: 10px 12px 12px;
     border-top: 1px solid var(--separator);
   }
 

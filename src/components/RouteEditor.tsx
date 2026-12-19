@@ -611,6 +611,8 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     mapRef.current = map;
+    const mapSize = new ResizeObserver(() => map.resize());
+    mapSize.observe(containerRef.current);
     map.on('load', () => {
       const empty = collection([]);
       for (const id of [
@@ -813,6 +815,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
     });
 
     return () => {
+      mapSize.disconnect();
       map.remove();
       mapRef.current = null;
     };
@@ -2013,6 +2016,12 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
   return (
     <div className="route-editor" lang={language}>
       <header className="route-creator-header">
+        <svg className="route-creator-banner-shapes" viewBox="0 0 1200 180" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M0 118 C180 42 310 168 520 96 C710 34 860 150 1200 72 L1200 180 L0 180 Z" fill="#16365f" />
+          <path d="M0 142 C220 78 390 176 610 112 C820 52 980 158 1200 98 L1200 180 L0 180 Z" fill="#1f6f78" />
+          <path d="M0 158 C260 112 430 180 700 138 C930 102 1040 168 1200 132 L1200 180 L0 180 Z" fill="#2a3140" />
+          <path d="M1048 124 C1078 108 1124 114 1142 136 C1110 132 1076 136 1048 124 Z" fill="#e0b33a" />
+        </svg>
         <nav className="ui-nav">
           {onBack ? (
             <button type="button" className="ui-nav-back" onClick={onBack}>
@@ -2038,15 +2047,6 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
             {t(`Build: ${APP_BUILD}`, `Bygge: ${APP_BUILD}`)}
             {' · '}
             {t(`Version: ${APP_VERSION} (${APP_VERSION_CODE})`, `Version: ${APP_VERSION} (${APP_VERSION_CODE})`)}
-          </p>
-          <p className="route-creator-banner-legal">
-            Street geometry is ©{' '}
-            <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>
-            , available under the Open Database License (ODbL).
-            {' '}
-            through-roads-v1.json is derived from the{' '}
-            <a href="https://download.bbbike.org/osm/bbbike/Stockholm/">BBBike Stockholm extract</a>
-            {' '}dated December 12, 2026.
           </p>
         </div>
       </header>
@@ -2564,6 +2564,17 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         </ul>}
       </aside>
       <div ref={containerRef} className="route-editor-map" />
+      <footer className="route-creator-footer">
+        <p>
+          Street geometry is ©{' '}
+          <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>
+          , available under the Open Database License (ODbL).
+          {' '}
+          through-roads-v1.json is derived from the{' '}
+          <a href="https://download.bbbike.org/osm/bbbike/Stockholm/">BBBike Stockholm extract</a>
+          {' '}dated December 12, 2026.
+        </p>
+      </footer>
       {guideOpen && <RouteCreatorGuide key={routeMode} mode={routeMode} t={t} onClose={() => setGuideOpen(false)} />}
     </div>
   );
