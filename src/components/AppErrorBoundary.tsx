@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { breadcrumb } from '../lib/crashLog';
 
@@ -54,7 +55,7 @@ export class AppErrorBoundary extends Component<Props, State> {
             className="ui-button ui-button-tinted ui-button-large"
             onClick={this.handleHome}
           >
-            Reload to home
+            {Capacitor.isNativePlatform() ? 'Reload to home' : 'Reload editor'}
           </button>
         </div>
       </div>

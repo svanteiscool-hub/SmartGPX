@@ -43,6 +43,7 @@ import selectIcon from '../assets/editor-select.png';
 import { areaColor, parseManualRoadPoint, parseManualSteps, parsePlanAreas } from '../lib/editorPlanAreas';
 import { connectRoadPoints, lastLegStart, manualVisitSlices, remapManualRoute, reverseLastLeg, roadPointLocation,
   snapRoadPoint, stepBounds, stepGeometry, stepPoint } from '../lib/manualRoute';
+import { APP_BUILD, APP_NAME, APP_VERSION, APP_VERSION_CODE } from '../lib/appBuild';
 import { applyMainRoadPaint, pickupWithoutMain, restoreManualMainRoad, streetsForBuild } from '../lib/mainRoadSelection';
 import {
   cycleOneDirection,
@@ -266,7 +267,7 @@ function wholeStreet(graph: RoadGraph, seed: StreetPiece): StreetPiece[] {
 }
 
 interface RouteEditorProps {
-  onBack: () => void;
+  onBack?: () => void;
   onSaveRoute: (route: SavedRoute) => void;
 }
 
@@ -2013,9 +2014,11 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
     <div className="route-editor" lang={language}>
       <header className="route-creator-header">
         <nav className="ui-nav">
-          <button type="button" className="ui-nav-back" onClick={onBack}>
-            <span aria-hidden="true">‹</span> {t('Home', 'Hem')}
-          </button>
+          {onBack ? (
+            <button type="button" className="ui-nav-back" onClick={onBack}>
+              <span aria-hidden="true">‹</span> {t('Home', 'Hem')}
+            </button>
+          ) : <span />}
           <label className="ui-editor-language">
             <span>{t('Language', 'Språk')}</span>
             <select value={language} onChange={(e) => {
@@ -2029,7 +2032,23 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
             </select>
           </label>
         </nav>
-        <h1>Route Creator</h1>
+        <div className="route-creator-banner">
+          <h1>{APP_NAME}</h1>
+          <p className="route-creator-banner-meta">
+            {t(`Build: ${APP_BUILD}`, `Bygge: ${APP_BUILD}`)}
+            {' · '}
+            {t(`Version: ${APP_VERSION} (${APP_VERSION_CODE})`, `Version: ${APP_VERSION} (${APP_VERSION_CODE})`)}
+          </p>
+          <p className="route-creator-banner-legal">
+            Street geometry is ©{' '}
+            <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>
+            , available under the Open Database License (ODbL).
+            {' '}
+            through-roads-v1.json is derived from the{' '}
+            <a href="https://download.bbbike.org/osm/bbbike/Stockholm/">BBBike Stockholm extract</a>
+            {' '}dated December 12, 2026.
+          </p>
+        </div>
       </header>
 
       <div className="route-creator-mode">

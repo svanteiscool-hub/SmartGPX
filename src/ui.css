@@ -617,6 +617,23 @@ button.ui-list-main:active {
   line-height: 1.15;
 }
 
+.route-creator-banner {
+  display: grid;
+  gap: 4px;
+}
+
+.route-creator-banner-meta,
+.route-creator-banner-legal {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+
+.route-creator-banner-legal {
+  color: var(--text-tertiary);
+}
+
 .route-creator-header .ui-nav {
   grid-column: 1 / -1;
   justify-content: space-between;

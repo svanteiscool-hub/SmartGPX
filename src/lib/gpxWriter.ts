@@ -58,7 +58,7 @@ export function routeToGpx(name: string, points: LatLon[], options?: GpxExportOp
     : '';
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="SmartGPX editor" xmlns="http://www.topografix.com/GPX/1/1">
+<gpx version="1.1" creator="Smart Route GPX editor" xmlns="http://www.topografix.com/GPX/1/1">
   <metadata>
     <name>${safeName}</name>
   </metadata>
