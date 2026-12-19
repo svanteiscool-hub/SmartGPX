@@ -96,4 +96,55 @@ function drivenIds(graph: RoadGraph, arcs: number[]) {
   assert.deepEqual(paintedPassages(graph, tour.arcs, overlay.mainRoad), []);
 }
 
+// Start in the middle of a painted chain. The other painted arm is still the
+// main road, but side streets on it follow Right → Straight → Left → Back.
+// The planner must not drive that arm to its end before leaving the pink road.
+{
+  const graph = makeGraph(
+    [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5],
+      [1, 6], [3, 7], [4, 8],
+      [1, 9], [3, 10], [4, 11]],
+    [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [5, 0],
+      [1, -1], [3, -1], [4, -1],
+      [1, 1], [3, 1], [4, 1]],
+  );
+  const selectedIds = graph.pieces.map((p) => p.id);
+  const main = new Set(selectedIds.slice(0, 5));
+  const overlay = applyMainRoadPaint(new Set(selectedIds), new Set(), main, true);
+  const westEnd = 0;
+  const eastVeinSides = new Set(selectedIds.slice(6, 8));
+  const westSouth = selectedIds[5];
+  const westNorth = selectedIds[8];
+
+  for (const build of [buildDoubleCoverTour, buildSingleCoverTour]) {
+    const tour = build(graph, streetsForBuild(overlay.selected, overlay.mainRoad), 2, undefined, {
+      version: 0, veinMode: 'manual', manualVeinIds: [...overlay.mainRoad],
+    });
+    assert(tour, 'mid-start painted main road should build');
+    assert.deepEqual(tour.unreachablePieceIds, []);
+    assert.deepEqual(paintedPassages(graph, tour.arcs, overlay.mainRoad), []);
+
+    let sawVeinSide = false;
+    let reachedWestBeforeSide = false;
+    let westOutboundNorth = -1;
+    let westEndVisit = -1;
+    let westReturnSouth = -1;
+    for (const [i, arc] of tour.arcs.entries()) {
+      const id = graph.pieces[arcPiece(arc)].id;
+      if (eastVeinSides.has(id)) sawVeinSide = true;
+      if (graph.arcEnd(arc) === westEnd && !sawVeinSide) reachedWestBeforeSide = true;
+      if (id === westNorth && westOutboundNorth < 0) westOutboundNorth = i;
+      if (graph.arcEnd(arc) === westEnd && westEndVisit < 0) westEndVisit = i;
+      if (id === westSouth && westReturnSouth < 0) westReturnSouth = i;
+    }
+    assert.equal(reachedWestBeforeSide, false,
+      `${build.name} drove the other painted arm to its end before any side street`);
+    assert(westOutboundNorth >= 0 && westEndVisit >= 0 && westReturnSouth >= 0);
+    assert(westOutboundNorth < westEndVisit,
+      `${build.name} skipped the right-hand street on the leftover painted arm`);
+    assert(westReturnSouth > westEndVisit,
+      `${build.name} took the opposite painted-arm street before the return`);
+  }
+}
+
 console.log('Main road overlay: paint overrides blue selection and painted branches are not through passages.');
