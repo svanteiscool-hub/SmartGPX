@@ -958,6 +958,25 @@ button.ui-list-main:active {
   flex-direction: column;
   gap: 10px;
   background: var(--sr-black);
+  scrollbar-width: thin;
+  scrollbar-color: var(--sr-gray) var(--sr-black);
+}
+
+.route-editor-panel::-webkit-scrollbar {
+  width: 6px;
+}
+
+.route-editor-panel::-webkit-scrollbar-track {
+  background: var(--sr-black);
+}
+
+.route-editor-panel::-webkit-scrollbar-thumb {
+  background: var(--sr-gray);
+  border-radius: 999px;
+}
+
+.route-editor-panel::-webkit-scrollbar-corner {
+  background: var(--sr-black);
 }
 
 .route-editor-panel > * {
