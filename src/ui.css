@@ -795,6 +795,24 @@ button.ui-list-main:active {
   border: 1px solid var(--sr-gray);
 }
 
+.route-editor .ui-button:disabled,
+.route-editor .ui-segmented button:disabled,
+.route-editor .ui-editor-tool-cluster button:disabled,
+.route-editor .ui-row-button:disabled {
+  opacity: 0.78;
+}
+
+.route-editor-panel .ui-button:disabled {
+  color: var(--sr-white);
+  border-color: var(--sr-gray);
+}
+
+.route-editor-panel .ui-button-filled:disabled {
+  background: var(--sr-blue);
+  color: var(--sr-white);
+  border: 1px solid var(--sr-gray);
+}
+
 .route-editor .ui-segmented {
   padding: 3px;
   border-radius: 999px;
