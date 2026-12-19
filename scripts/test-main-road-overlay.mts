@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { buildDoubleCoverTour, buildSingleCoverTour } from '../src/lib/doubleCoverTour';
-import { applyMainRoadPaint, pickupWithoutMain, streetsForBuild } from '../src/lib/mainRoadSelection';
+import { applyMainRoadPaint, pickupWithoutMain, restoreManualMainRoad, streetsForBuild } from '../src/lib/mainRoadSelection';
 import { arcPiece, RoadGraph } from '../src/lib/roadGraph';
 import type { RoadWay } from '../src/lib/editorRoadSnap';
 
@@ -144,6 +144,61 @@ function drivenIds(graph: RoadGraph, arcs: number[]) {
       `${build.name} skipped the right-hand street on the leftover painted arm`);
     assert(westReturnSouth > westEndVisit,
       `${build.name} took the opposite painted-arm street before the return`);
+  }
+}
+
+// Manual → Auto: the pink main road is removed, and those pieces return as
+// ordinary blue pickups. Auto then chooses a main road on that selection.
+// Leaving the painted stretch unselected would make Auto treat it as a gap.
+{
+  const paintedOnly = applyMainRoadPaint(new Set(['side-a']), new Set(), ['main-1', 'main-2'], true);
+  assert.deepEqual([...paintedOnly.selected], ['side-a']);
+  const restoredPaintedOnly = restoreManualMainRoad(paintedOnly.selected, paintedOnly.mainRoad);
+  assert.deepEqual([...restoredPaintedOnly.mainRoad], []);
+  assert.deepEqual([...restoredPaintedOnly.selected].sort(), ['main-1', 'main-2', 'side-a']);
+
+  const graph = makeGraph(
+    [[0, 1], [1, 2], [2, 3], [3, 4], [1, 5], [3, 6]],
+    [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [1, 1], [3, 1]],
+  );
+  const all = graph.pieces.map((p) => p.id);
+  const west = all[0];
+  const main = all.slice(1, 3);
+  const east = all[3];
+  const sides = [all[4], all[5]];
+  const overlay = applyMainRoadPaint(new Set(all), new Set(), main, true);
+  assert.equal(overlay.selected.has(main[0]) || overlay.selected.has(main[1]), false);
+
+  const autoWithoutRestore = streetsForBuild(overlay.selected, []);
+  assert.equal(autoWithoutRestore.includes(main[0]) || autoWithoutRestore.includes(main[1]), false);
+
+  const restored = restoreManualMainRoad(overlay.selected, overlay.mainRoad);
+  assert.deepEqual([...restored.mainRoad], []);
+  for (const id of main) {
+    assert(restored.selected.has(id), `Auto must restore painted piece ${id} as a blue pickup`);
+  }
+  assert(restored.selected.has(west) && restored.selected.has(east));
+  for (const id of sides) assert(restored.selected.has(id));
+
+  for (const build of [buildDoubleCoverTour, buildSingleCoverTour]) {
+    const gapped = build(graph, autoWithoutRestore, 0, undefined, { version: 0, veinMode: 'auto' });
+    assert(gapped, `${build.name} can still link the remaining streets through the unselected stretch`);
+    for (const id of main) {
+      assert(gapped.connectorPieceIds.includes(id),
+        `${build.name} treated unselected former main piece ${id} as a real pickup instead of a connector`);
+    }
+
+    const tour = build(graph, streetsForBuild(restored.selected, []), 0, undefined, {
+      version: 0, veinMode: 'auto',
+    });
+    assert(tour, 'Auto build after Manual → Auto restore should succeed');
+    assert.deepEqual(tour.unreachablePieceIds, []);
+    const driven = drivenIds(graph, tour.arcs);
+    for (const id of main) {
+      assert(driven.has(id), `restored main piece ${id} must stay in the driven selection`);
+      assert.equal(tour.connectorPieceIds.includes(id), false,
+        `${build.name} left restored piece ${id} as a red-white connector`);
+    }
   }
 }
 

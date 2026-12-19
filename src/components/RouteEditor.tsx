@@ -43,7 +43,7 @@ import selectIcon from '../assets/editor-select.png';
 import { areaColor, parseManualRoadPoint, parseManualSteps, parsePlanAreas } from '../lib/editorPlanAreas';
 import { connectRoadPoints, lastLegStart, manualVisitSlices, remapManualRoute, reverseLastLeg, roadPointLocation,
   snapRoadPoint, stepBounds, stepGeometry, stepPoint } from '../lib/manualRoute';
-import { applyMainRoadPaint, pickupWithoutMain, streetsForBuild } from '../lib/mainRoadSelection';
+import { applyMainRoadPaint, pickupWithoutMain, restoreManualMainRoad, streetsForBuild } from '../lib/mainRoadSelection';
 import {
   cycleOneDirection,
   graphForOneDirection,
@@ -173,11 +173,17 @@ function loadDraft(): EditorDraft {
         : Array.isArray(parsed.mainRoad) && parsed.mainRoad.length > 0
           ? 'manual'
           : 'auto';
+    const restored = veinMode === 'auto'
+      ? restoreManualMainRoad(parsed.selected ?? [], parsed.mainRoad ?? [])
+      : null;
     return {
       ...empty,
       ...parsed,
       veinMode,
-      selected: [...pickupWithoutMain(parsed.selected ?? [], parsed.mainRoad ?? [])],
+      selected: restored
+        ? [...restored.selected]
+        : [...pickupWithoutMain(parsed.selected ?? [], parsed.mainRoad ?? [])],
+      mainRoad: restored ? [] : (parsed.mainRoad ?? []),
       oneDirection: parseOneDirectionMarks(parsed.oneDirection),
       planAreas: parsePlanAreas(parsed.planAreas) ?? [],
       manualSteps: parseManualSteps(parsed.manualSteps) ?? [],
@@ -1826,7 +1832,14 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
       const connectorSet = new Set(connectorList);
       selectedList = selectedList.filter((id) => !connectorSet.has(id));
       mainList = mainList.filter((id) => !connectorSet.has(id));
-      selectedList = [...pickupWithoutMain(selectedList, mainList)];
+      const importVeinMode = meta.veinMode ?? (mainList.length ? 'manual' : 'auto');
+      if (importVeinMode === 'auto' && mainList.length > 0) {
+        const restored = restoreManualMainRoad(selectedList, mainList);
+        selectedList = [...restored.selected];
+        mainList = [];
+      } else {
+        selectedList = [...pickupWithoutMain(selectedList, mainList)];
+      }
 
       if (selectedList.length === 0 && mainList.length === 0) {
         setNotice(t('Could not match that GPX to loaded streets. Check the municipality and try again.',
@@ -1845,7 +1858,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
       setRouteMode('auto');
       setTool('select');
       if (meta.plowMode) setPlowMode(meta.plowMode);
-      setVeinMode(meta.veinMode ?? (mainList.length ? 'manual' : 'auto'));
+      setVeinMode(importVeinMode);
       setName(routeNameFromFile);
       setBuilt(null);
       setIsPlaying(false);
@@ -2239,10 +2252,20 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
                 onClick={() => {
                   setTool(id === 'manual' ? 'main' : 'select');
                   if (veinMode === id) return;
+                  if (id === 'auto') {
+                    const cur = stateRef.current;
+                    if (cur.mainRoad.size > 0) {
+                      const restored = restoreManualMainRoad(cur.selected, cur.mainRoad);
+                      commit({ selected: restored.selected, mainRoad: restored.mainRoad });
+                    } else {
+                      invalidateBuild();
+                    }
+                  } else {
+                    invalidateBuild();
+                  }
                   setVeinMode(id);
                   setExploreVersion(0);
                   lastTourSigRef.current = null;
-                  invalidateBuild();
                   setNotice(null);
                 }}
               >
