@@ -2021,6 +2021,10 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
   return (
     <div className="route-editor" lang={language}>
       <header className="route-creator-header">
+        <svg className="route-creator-waves" viewBox="0 0 1280 72" preserveAspectRatio="none" aria-hidden="true">
+          <path fill="var(--sr-navy)" d="M368 72C430 72 462 34 528 24C604 12 668 52 752 30C840 8 924 46 1016 22C1100 2 1192 18 1280 10V72Z" />
+          <path fill="var(--sr-blue)" d="M456 72C514 72 542 16 612 12C690 8 748 50 834 28C922 6 1004 40 1096 18C1172 2 1232 12 1280 8V72Z" />
+        </svg>
         <div className="route-creator-header-inner">
           <div className="route-creator-brand">
             {onBack ? (
@@ -2028,15 +2032,6 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
                 <span aria-hidden="true">‹</span> {t('Home', 'Hem')}
               </button>
             ) : null}
-            <span className="route-creator-mark" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none">
-                <path d="M3.5 15.5V8.2c0-.7.5-1.2 1.2-1.2h8.1c.7 0 1.2.5 1.2 1.2v7.3" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" />
-                <path d="M14 10.2h3.4c.4 0 .8.2 1 .6l1.8 3.2c.2.3.3.6.3 1v.5" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" />
-                <path d="M3.5 15.5h16.8" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
-                <circle cx="7.2" cy="16.6" r="1.7" stroke="#fff" strokeWidth="1.6" />
-                <circle cx="16.6" cy="16.6" r="1.7" stroke="#fff" strokeWidth="1.6" />
-              </svg>
-            </span>
             <div className="route-creator-banner">
               <h1>{APP_NAME}</h1>
               <p className="route-creator-banner-meta">
