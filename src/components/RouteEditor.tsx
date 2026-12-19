@@ -1988,13 +1988,13 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
     drive: '',
   };
 
-  const tools: Array<[Tool, string, string]> = [
+  const tools: Array<[Tool, string, string | null]> = [
+    ['oneway', t('One direction', 'En riktning'), null],
     ['select', t('Select', 'Välj'), selectIcon],
     ['area', t('Area', 'Område'), areaIcon],
     ['pen', t('Pen', 'Penna'), penIcon],
     ['eraser', t('Eraser', 'Sudd'), eraserIcon],
   ];
-  const oneWayTool: [Tool, string] = ['oneway', t('One direction', 'En riktning')];
 
   return (
     <div className="route-editor" lang={language}>
@@ -2286,30 +2286,27 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         <div className="ui-manual-heading">
           <h2 className="ui-section-header">{t('Map tools', 'Kartverktyg')}</h2>
         </div>
-        <div className="ui-segmented ui-editor-tools" role="tablist" aria-label={t('Tool', 'Verktyg')}>
+        <div className="ui-editor-tool-cluster" role="tablist" aria-label={t('Tool', 'Verktyg')}>
           {tools.map(([id, label, icon]) => (
             <button
               key={id}
               type="button"
               role="tab"
+              data-tool={id}
               aria-selected={tool === id}
               className={tool === id ? 'active' : ''}
               onClick={() => setTool(id)}
               disabled={!graph}
             >
-              <img src={icon} alt="" />{label}
+              {icon
+                ? <img src={icon} alt="" />
+                : <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 12h13" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+                    <path d="M13 6.5 20 12l-7 5.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>}
+              <span>{label}</span>
             </button>
           ))}
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tool === oneWayTool[0]}
-            className={tool === oneWayTool[0] ? 'active' : ''}
-            onClick={() => setTool(oneWayTool[0])}
-            disabled={!graph}
-          >
-            {oneWayTool[1]}
-          </button>
         </div>
         <p className="ui-footnote">
           {toolHelp[tool]}{' '}

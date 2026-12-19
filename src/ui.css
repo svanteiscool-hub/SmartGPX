@@ -655,6 +655,87 @@ button.ui-list-main:active {
   filter: invert(1);
 }
 
+.ui-editor-tool-cluster {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.ui-editor-tool-cluster button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 68px;
+  padding: 10px 8px;
+  border: 1px solid var(--separator);
+  border-radius: 12px;
+  background: var(--fill);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+}
+
+.ui-editor-tool-cluster button img,
+.ui-editor-tool-cluster button svg {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  flex: none;
+}
+
+.ui-editor-tool-cluster button img {
+  filter: invert(1);
+}
+
+.ui-editor-tool-cluster button[data-tool="eraser"] {
+  grid-column: 1 / -1;
+}
+
+.ui-editor-tool-cluster button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.ui-editor-tool-cluster button.active {
+  color: #0b1821;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.18);
+}
+
+.ui-editor-tool-cluster button[data-tool="oneway"].active {
+  background: #14b8a6;
+}
+
+.ui-editor-tool-cluster button[data-tool="select"].active {
+  background: #4c91f0;
+  color: #f8fbff;
+}
+
+.ui-editor-tool-cluster button[data-tool="area"].active {
+  background: #34d399;
+}
+
+.ui-editor-tool-cluster button[data-tool="pen"].active {
+  background: #fbbf24;
+}
+
+.ui-editor-tool-cluster button[data-tool="eraser"].active {
+  background: #fb7185;
+}
+
+.ui-editor-tool-cluster button.active img {
+  filter: invert(0);
+}
+
+.ui-editor-tool-cluster button[data-tool="select"].active img {
+  filter: invert(1);
+}
+
 .ui-creator-mode.ui-segmented button {
   min-height: 43px;
   padding: 8px 10px;
