@@ -592,9 +592,10 @@ button.ui-list-main:active {
 /* ── Route editor ── */
 
 .route-editor {
-  --sr-black: #000000;
+  --sr-black: #2C2C2C;
   --sr-yellow: #F1B82D;
   --sr-blue: #2D66F1;
+  --sr-blue-light: #5B8DEF;
   --sr-navy: #002D7F;
   --sr-gray: #72757D;
   --sr-white: #ffffff;
@@ -701,10 +702,9 @@ button.ui-list-main:active {
   display: flex;
   flex: none;
   padding: 3px;
-  border: 2px solid var(--sr-yellow);
+  border: none;
   border-radius: 999px;
   background: var(--sr-black);
-  box-shadow: 0 0 0 3px var(--sr-black);
 }
 
 .route-creator-lang button {
@@ -722,7 +722,7 @@ button.ui-list-main:active {
 }
 
 .route-creator-lang button.active {
-  background: var(--sr-blue);
+  background: var(--sr-blue-light);
   color: var(--sr-white);
 }
 
@@ -732,13 +732,19 @@ button.ui-list-main:active {
   bottom: var(--float-gap);
   left: calc(var(--float-gap) + var(--dock-width) + var(--float-gap));
   z-index: 2;
-  padding: 8px 14px;
-  border-radius: 16px;
-  background: var(--sr-black);
-  color: var(--sr-gray);
+  padding: 0;
+  background: transparent;
+  color: var(--sr-white);
   font-size: 0.75rem;
   line-height: 1.45;
-  box-shadow: 0 8px 22px color-mix(in srgb, var(--sr-black) 50%, transparent);
+  pointer-events: none;
+  text-shadow:
+    0 0 2px #000,
+    0 1px 2px #000,
+    1px 0 2px #000,
+    -1px 0 2px #000,
+    0 -1px 2px #000,
+    0 0 8px rgba(0, 0, 0, 0.9);
 }
 
 .route-creator-footer p {
@@ -746,7 +752,9 @@ button.ui-list-main:active {
 }
 
 .route-creator-footer a {
-  color: var(--sr-blue);
+  color: var(--sr-white);
+  pointer-events: auto;
+  text-decoration: underline;
 }
 
 .route-editor button:focus-visible,
@@ -834,7 +842,7 @@ button.ui-list-main:active {
 .route-editor-dock {
   position: absolute;
   top: calc(var(--float-gap) + 64px + var(--float-gap));
-  bottom: calc(var(--float-gap) + 52px + var(--float-gap));
+  bottom: var(--float-gap);
   left: var(--float-gap);
   z-index: 2;
   display: flex;
@@ -1006,7 +1014,7 @@ button.ui-list-main:active {
 
 .route-editor .maplibregl-ctrl-bottom-left {
   left: calc(var(--float-gap) + var(--dock-width) + var(--float-gap));
-  bottom: calc(var(--float-gap) + 52px + var(--float-gap));
+  bottom: var(--float-gap);
 }
 
 .ui-editor-language {
@@ -1398,8 +1406,8 @@ button.ui-list-main:active {
   .route-creator-footer {
     right: var(--float-gap);
     left: var(--float-gap);
-    bottom: var(--float-gap);
-    padding: 7px 10px;
+    bottom: calc(var(--float-gap) + min(42vh, 360px) + var(--float-gap) + 56px);
+    padding: 0;
     font-size: 0.68rem;
   }
 
@@ -1411,7 +1419,7 @@ button.ui-list-main:active {
   .route-editor-dock {
     top: auto;
     right: var(--float-gap);
-    bottom: calc(var(--float-gap) + 70px + var(--float-gap));
+    bottom: var(--float-gap);
     left: var(--float-gap);
     width: auto;
     height: min(42vh, 360px);
@@ -1426,7 +1434,7 @@ button.ui-list-main:active {
   .route-editor .maplibregl-ctrl-bottom-left {
     right: var(--float-gap);
     left: auto;
-    bottom: calc(var(--float-gap) + 70px + min(42vh, 360px) + var(--float-gap) + 6px);
+    bottom: calc(var(--float-gap) + min(42vh, 360px) + var(--float-gap) + 6px);
   }
 
   .route-editor .maplibregl-ctrl-bottom-left {
