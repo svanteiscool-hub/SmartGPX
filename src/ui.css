@@ -768,6 +768,7 @@ button.ui-list-main:active {
 .route-editor .ui-button-filled {
   background: var(--sr-blue);
   color: var(--sr-white);
+  border: 1px solid var(--sr-gray);
 }
 
 .route-editor .ui-button-tinted {
@@ -831,6 +832,7 @@ button.ui-list-main:active {
 }
 
 .route-editor .ui-editor-tool-cluster button {
+  min-height: 72px;
   border: 1px solid var(--sr-gray);
   border-radius: 20px;
   background: var(--sr-black);
@@ -842,7 +844,7 @@ button.ui-list-main:active {
 }
 
 .route-editor .ui-group {
-  border: 1px solid var(--sr-gray);
+  border: none;
   border-radius: 22px;
   background: var(--sr-navy);
 }
@@ -851,6 +853,11 @@ button.ui-list-main:active {
   border: 1px solid var(--sr-gray);
   border-radius: 16px;
   background: var(--sr-black);
+}
+
+.route-editor-panel .ui-field::placeholder {
+  color: var(--sr-white);
+  opacity: 1;
 }
 
 .route-editor .ui-notice {
@@ -1109,7 +1116,7 @@ button.ui-list-main:active {
 .route-editor-panel .ui-panel-block {
   margin-top: 0;
   padding: 14px 12px 12px;
-  border: 1px solid var(--sr-gray);
+  border: none;
   border-radius: 24px;
   background: var(--sr-navy);
 }
@@ -1129,8 +1136,8 @@ button.ui-list-main:active {
 }
 
 .route-editor-panel .ui-instructions {
-  padding: 10px 12px;
-  border: 1px solid var(--sr-gray);
+  padding: 16px;
+  border: none;
   border-radius: 18px;
   background: var(--sr-black);
   color: var(--sr-white);
@@ -1155,8 +1162,50 @@ button.ui-list-main:active {
 
 .route-editor-panel .ui-instructions .ui-footnote,
 .route-editor-panel .ui-instructions .ui-manual-steps {
-  padding-inline: 0;
+  padding: 0;
   color: var(--sr-white);
+}
+
+.route-editor-panel .ui-editor-tools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.route-editor-panel .ui-editor-tools button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 72px;
+  padding: 10px 8px;
+  border: 1px solid var(--sr-gray);
+  border-radius: 20px;
+  background: var(--sr-black);
+  color: var(--sr-white);
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: normal;
+}
+
+.route-editor-panel .ui-editor-tools button:last-child {
+  grid-column: 1 / -1;
+}
+
+.route-editor-panel .ui-editor-tools button img {
+  width: 28px;
+  height: 28px;
+}
+
+.route-editor-panel .ui-editor-tools button.active {
+  background: var(--sr-blue);
+  color: var(--sr-white);
+  box-shadow: 0 0 0 2px var(--sr-yellow);
 }
 
 .route-editor-panel .ui-section-header {
@@ -1216,7 +1265,7 @@ button.ui-list-main:active {
   padding-inline-start: 1.7rem;
   font-size: 0.875rem;
   line-height: 1.4;
-  color: var(--text-secondary);
+  color: var(--sr-white);
 }
 
 .ui-manual-steps li {
@@ -1347,7 +1396,7 @@ button.ui-list-main:active {
 .route-editor-panel .ui-footnote {
   margin-top: 8px;
   padding: 0 4px;
-  color: var(--sr-gray);
+  color: var(--sr-white);
 }
 
 .route-editor-panel .ui-section .ui-footnote {
@@ -1483,6 +1532,7 @@ button.ui-list-main:active {
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: end;
+  color: var(--sr-white);
 }
 
 .route-editor .ui-row.active {
@@ -1615,7 +1665,7 @@ button.ui-list-main:active {
   padding: 12px 4px 0;
   list-style: none;
   font-size: 0.75rem;
-  color: var(--text-tertiary);
+  color: var(--sr-white);
 }
 
 .route-editor-legend span {
