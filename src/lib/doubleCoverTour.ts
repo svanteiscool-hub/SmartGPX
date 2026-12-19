@@ -123,6 +123,36 @@ function selectedPieces(graph: RoadGraph, selectedIds: Iterable<string>): number
   return pieces;
 }
 
+/** Painted main-road pieces stay in the tour even after they override blue selection. */
+function withManualMainPieces(
+  graph: RoadGraph,
+  pieces: number[],
+  explore: TourExploreOptions | undefined,
+): number[] {
+  const veinMode = explore?.veinMode ?? (explore?.manualVeinIds?.length ? 'manual' : 'auto');
+  if (veinMode !== 'manual' || !explore?.manualVeinIds?.length) return pieces;
+  const next = new Set(pieces);
+  for (const id of explore.manualVeinIds) {
+    const piece = graph.getPiece(id);
+    if (piece && piece.oneway === 0) next.add(piece.index);
+  }
+  return [...next];
+}
+
+function manualPaintedPieces(
+  graph: RoadGraph,
+  areaPieces: number[],
+  explore: TourExploreOptions | undefined,
+): Set<number> | undefined {
+  const veinMode = explore?.veinMode ?? (explore?.manualVeinIds?.length ? 'manual' : 'auto');
+  if (veinMode !== 'manual' || !explore?.manualVeinIds?.length) return undefined;
+  const ids = new Set(explore.manualVeinIds);
+  const painted = new Set(
+    areaPieces.filter((index) => ids.has(graph.pieces[index].id) && graph.pieces[index].oneway === 0),
+  );
+  return painted.size > 0 ? painted : undefined;
+}
+
 /** Closest intersection/end node of a selected piece to a clicked point. */
 export function nearestSelectedNode(
   graph: RoadGraph,
@@ -533,18 +563,24 @@ function buildAlongMainVeinRslb(
   startNode: number,
   veinArcs: number[],
   cover: CoverMode,
+  paintedMain?: ReadonlySet<number>,
 ): { arcs: number[]; transit: number[]; connectorPieces: Set<number>; unreachablePieceIds: string[] } | null {
   if (veinArcs.length === 0 || pieces.length === 0) return null;
 
   const selected = new Set(pieces);
-  const veinPieces = new Set(veinArcs.map(arcPiece));
+  const pathPieces = new Set(veinArcs.map(arcPiece));
+  // Every painted main-road piece is a wall, including branches the longest
+  // path did not use. Those leftovers must not become ordinary through-streets.
+  const veinPieces = paintedMain && paintedMain.size > 0 ? new Set(paintedMain) : pathPieces;
+  for (const piece of pathPieces) veinPieces.add(piece);
   const pending = new Set(pieces.filter((piece) =>
     !veinPieces.has(piece) && graph.pieces[piece].oneway === 0));
   const veinNodes = new Set<number>();
-  for (const veinArc of veinArcs) {
-    veinNodes.add(graph.arcStart(veinArc));
-    veinNodes.add(graph.arcEnd(veinArc));
+  for (const piece of veinPieces) {
+    veinNodes.add(graph.pieces[piece].fromNode);
+    veinNodes.add(graph.pieces[piece].toNode);
   }
+  const unusedPainted = new Set([...veinPieces].filter((piece) => !pathPieces.has(piece)));
 
   const connectorPieces = new Set<number>();
   const arcs: number[] = [];
@@ -571,49 +607,115 @@ function buildAlongMainVeinRslb(
     append(planPocketCircuit(graph, edges, cover, heading));
     for (const { arc } of edges) pending.delete(arcPiece(arc));
   };
-  const visits = [
-    { heading: graph.arcStartBearing(veinArcs[0]), next: veinArcs[0] },
-    ...veinArcs.slice(1).map((next, i) => ({
-      heading: graph.arcEndBearing(veinArcs[i]), next,
-    })),
-  ];
-  const last = veinArcs.at(-1)!;
-  const reverse = veinArcs.map(arcReverse).reverse();
-  visits.push({ heading: graph.arcEndBearing(last), next: -1 });
-  visits.push({ heading: graph.arcStartBearing(reverse[0]), next: reverse[0] });
-  reverse.slice(1).forEach((next, i) =>
-    visits.push({ heading: graph.arcEndBearing(reverse[i]), next }));
-  visits.push({ heading: graph.arcEndBearing(reverse.at(-1)!), next: -1 });
+  // Painted leftovers stay main-road walls, but they are still a spine: side
+  // streets follow Right → Straight → Left → Back instead of a drive to the
+  // end of the pink road and a sweep of every pocket on the way back.
+  const unusedPaintedPath = () => {
+    const path: number[] = [];
+    const taken = new Set<number>();
+    let at = node;
+    while (true) {
+      const dist = distancesOnSelected(graph, unusedPainted, at);
+      let best: number | undefined;
+      let bestScore = -1;
+      for (const arc of graph.outgoingArcs(at)) {
+        const piece = arcPiece(arc);
+        if (!unusedPainted.has(piece) || taken.has(piece) || !graph.arcAllowed(arc)) continue;
+        const score = (dist.get(graph.arcEnd(arc)) ?? 0) + graph.pieces[piece].lengthM;
+        if (score > bestScore || (score === bestScore && (best === undefined || arc < best))) {
+          best = arc;
+          bestScore = score;
+        }
+      }
+      if (best === undefined) break;
+      taken.add(arcPiece(best));
+      path.push(best);
+      at = graph.arcEnd(best);
+    }
+    return path;
+  };
+  const followSpine = (spineArcs: number[], skipPaintedOnFirstVisit: boolean) => {
+    if (spineArcs.length === 0) return;
+    const visits = [
+      { heading: graph.arcStartBearing(spineArcs[0]), next: spineArcs[0] },
+      ...spineArcs.slice(1).map((next, i) => ({
+        heading: graph.arcEndBearing(spineArcs[i]), next,
+      })),
+    ];
+    const last = spineArcs.at(-1)!;
+    const reverse = spineArcs.map(arcReverse).reverse();
+    visits.push({ heading: graph.arcEndBearing(last), next: -1 });
+    if (graph.arcAllowed(reverse[0])) {
+      visits.push({ heading: graph.arcStartBearing(reverse[0]), next: reverse[0] });
+      reverse.slice(1).forEach((next, i) =>
+        visits.push({ heading: graph.arcEndBearing(reverse[i]), next }));
+      visits.push({ heading: graph.arcEndBearing(reverse.at(-1)!), next: -1 });
+    }
 
-  // Junction decisions use the heading on the vein, not the heading the truck
-  // happens to have after returning from a side street.
-  const lastVisit = new Map<number, number>();
-  const hasRightOrStraightVisit = new Set<number>();
-  let visitNode = veinStart;
-  for (const [i, { heading, next }] of visits.entries()) {
-    lastVisit.set(visitNode, i);
-    for (const arc of graph.outgoingArcs(visitNode)) {
-      if (pending.has(arcPiece(arc)) && turnRank(graph, heading, arc) <= 1) {
-        hasRightOrStraightVisit.add(arc);
+    // Junction decisions use the heading on the vein, not the heading the truck
+    // happens to have after returning from a side street.
+    const lastVisit = new Map<number, number>();
+    const hasRightOrStraightVisit = new Set<number>();
+    let visitNode = node;
+    for (const [i, { heading, next }] of visits.entries()) {
+      lastVisit.set(visitNode, i);
+      for (const arc of graph.outgoingArcs(visitNode)) {
+        if (pending.has(arcPiece(arc)) && turnRank(graph, heading, arc) <= 1) {
+          hasRightOrStraightVisit.add(arc);
+        }
       }
+      if (next >= 0) visitNode = graph.arcEnd(next);
     }
-    if (next >= 0) visitNode = graph.arcEnd(next);
-  }
-  for (const [i, { heading, next }] of visits.entries()) {
-    const entries = graph.outgoingArcs(node)
-      .filter((arc) => pending.has(arcPiece(arc)))
-      .map((arc) => ({ arc, rank: turnRank(graph, heading, arc) }))
-      // On sharp bends a side road can be left/back on both legs. Leave
-      // those entries for the final visit rather than revisiting the vein.
-      .filter(({ rank, arc }) => rank <= 1 ||
-        (lastVisit.get(node) === i && !hasRightOrStraightVisit.has(arc)))
-      .sort((a, b) => a.rank - b.rank || a.arc - b.arc);
-    for (const { arc } of entries) {
-      if (pending.has(arcPiece(arc))) {
-        service(collectPocket(graph, node, pending, veinNodes, arc), heading);
+    for (const [i, { heading, next }] of visits.entries()) {
+      const entries = graph.outgoingArcs(node)
+        .filter((arc) => pending.has(arcPiece(arc)))
+        .map((arc) => ({ arc, rank: turnRank(graph, heading, arc) }))
+        // On sharp bends a side road can be left/back on both legs. Leave
+        // those entries for the final visit rather than revisiting the vein.
+        .filter(({ rank, arc }) => rank <= 1 ||
+          (lastVisit.get(node) === i && !hasRightOrStraightVisit.has(arc)))
+        .sort((a, b) => a.rank - b.rank || a.arc - b.arc);
+      for (const { arc } of entries) {
+        if (pending.has(arcPiece(arc))) {
+          service(collectPocket(graph, node, pending, veinNodes, arc), heading);
+        }
       }
+      if (!(skipPaintedOnFirstVisit && i === 0)) coverUnusedPainted();
+      if (next >= 0 && graph.arcStart(next) === node && graph.arcAllowed(next)) append([next]);
     }
-    if (next >= 0) append([next]);
+  };
+  const coverUnusedPainted = () => {
+    let guard = 0;
+    while (unusedPainted.size > 0 && guard++ <= veinPieces.size + 1) {
+      const path = unusedPaintedPath();
+      if (path.length === 0) return;
+      const from = node;
+      for (const arc of path) unusedPainted.delete(arcPiece(arc));
+      followSpine(path, false);
+      if (node !== from) return;
+    }
+  };
+  followSpine(veinArcs, true);
+  coverUnusedPainted();
+
+  while (unusedPainted.size > 0) {
+    const targets = new Set<number>();
+    for (const piece of unusedPainted) {
+      targets.add(graph.pieces[piece].fromNode);
+      targets.add(graph.pieces[piece].toNode);
+    }
+    const out = findPathShortestSoftUTurn(graph, node, arcs.at(-1) ?? -1,
+      (n) => targets.has(n), new Set(),
+      (arc) => unusedPainted.has(arcPiece(arc)), (arc) => selected.has(arcPiece(arc)));
+    if (!out?.length) break;
+    append(out, true);
+    const before = unusedPainted.size;
+    coverUnusedPainted();
+    const back = findPathShortestSoftUTurn(graph, node, arcs.at(-1) ?? -1,
+      (n) => n === graph.arcStart(out[0]), new Set(),
+      (arc) => unusedPainted.has(arcPiece(arc)), (arc) => selected.has(arcPiece(arc)));
+    if (back?.length) append(back, true);
+    if (unusedPainted.size === before) break;
   }
 
   // A genuinely separate selection may need a connector. Plan the connector
@@ -650,10 +752,22 @@ function buildAlongMainVeinRslb(
       travelCost, UTURN_SOFT_PENALTY_S);
     return back ? { out, back, end } : null;
   };
+  const relocated = new Set<number>();
   while (pending.size > 0) {
     const link = hasWork(node) ? { out: [], back: [], end: node } :
       islandLink(false) ?? islandLink(true);
-    if (!link) break;
+    if (!link) {
+      // Stay on the painted main road until a junction can reach the island
+      // without entering the main road at one node and leaving at another.
+      if (relocated.has(node)) break;
+      relocated.add(node);
+      const hop = findPathShortestSoftUTurn(graph, node, arcs.at(-1) ?? -1,
+        (n) => n !== node && veinNodes.has(n) && !relocated.has(n), new Set(),
+        (arc) => !veinPieces.has(arcPiece(arc)), (arc) => selected.has(arcPiece(arc)));
+      if (!hop?.length) break;
+      append(hop, true);
+      continue;
+    }
     const entry = veinNodes.has(link.end)
       ? graph.outgoingArcs(link.end).find((arc) => pending.has(arcPiece(arc)))
       : undefined;
@@ -664,8 +778,10 @@ function buildAlongMainVeinRslb(
     service(edges, arrival === undefined ? 0 : graph.arcEndBearing(arrival));
     append(link.back, true);
   }
+  const driven = new Set(arcs.map(arcPiece));
   const unreachablePieceIds = pieces
-    .filter((piece) => pending.has(piece) || graph.pieces[piece].oneway !== 0)
+    .filter((piece) => pending.has(piece) || graph.pieces[piece].oneway !== 0 ||
+      (veinPieces.has(piece) && !driven.has(piece)))
     .map((piece) => graph.pieces[piece].id);
   return { arcs, transit, connectorPieces, unreachablePieceIds };
 }
@@ -757,7 +873,9 @@ function buildOrderedAreasTour(
       continue;
     }
 
-    const plan = buildAlongMainVeinRslb(graph, areaPieces, areaStart, veinArcs, cover);
+    const plan = buildAlongMainVeinRslb(
+      graph, areaPieces, areaStart, veinArcs, cover, manualPaintedPieces(graph, areaPieces, explore),
+    );
     if (!plan || plan.arcs.length === 0) {
       allUnreachable.push(...areaPieces.map((i) => graph.pieces[i].id));
       continue;
@@ -803,9 +921,10 @@ export function buildDoubleCoverTour(
   explore?: TourExploreOptions,
 ): DoubleCoverTour | null {
   const { pieces, skippedOnewayIds } = drivableSelection(graph, selectedIds);
-  if (pieces.length === 0) return null;
-  const startNode = resolveStartNode(graph, pieces, requestedStartNode);
-  return buildOrderedAreasTour(graph, pieces, startNode, 'side', explore, skippedOnewayIds);
+  const withMain = withManualMainPieces(graph, pieces, explore);
+  if (withMain.length === 0) return null;
+  const startNode = resolveStartNode(graph, withMain, requestedStartNode);
+  return buildOrderedAreasTour(graph, withMain, startNode, 'side', explore, skippedOnewayIds);
 }
 
 export async function buildSingleCoverTourAsync(
@@ -816,7 +935,7 @@ export async function buildSingleCoverTourAsync(
   _planStyle?: unknown,
   explore?: TourExploreOptions,
 ): Promise<DoubleCoverTour | null> {
-  const pieces = selectedPieces(graph, selectedIds);
+  const pieces = withManualMainPieces(graph, selectedPieces(graph, selectedIds), explore);
   if (pieces.length === 0) return null;
   onProgress?.('Building RSLB route…', 0.2);
   await yieldToUi();
@@ -835,7 +954,7 @@ export function buildSingleCoverTour(
   _planStyle?: unknown,
   explore?: TourExploreOptions,
 ): DoubleCoverTour | null {
-  const pieces = selectedPieces(graph, selectedIds);
+  const pieces = withManualMainPieces(graph, selectedPieces(graph, selectedIds), explore);
   if (pieces.length === 0) return null;
   const startNode = resolveStartNode(graph, pieces, requestedStartNode);
   return buildOrderedAreasTour(graph, pieces, startNode, 'back', explore, []);
