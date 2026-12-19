@@ -2016,11 +2016,11 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
   return (
     <div className="route-editor" lang={language}>
       <header className="route-creator-header">
-        <svg className="route-creator-banner-shapes" viewBox="0 0 1200 180" preserveAspectRatio="none" aria-hidden="true">
-          <path d="M0 118 C180 42 310 168 520 96 C710 34 860 150 1200 72 L1200 180 L0 180 Z" fill="#16365f" />
-          <path d="M0 142 C220 78 390 176 610 112 C820 52 980 158 1200 98 L1200 180 L0 180 Z" fill="#1f6f78" />
-          <path d="M0 158 C260 112 430 180 700 138 C930 102 1040 168 1200 132 L1200 180 L0 180 Z" fill="#2a3140" />
-          <path d="M1048 124 C1078 108 1124 114 1142 136 C1110 132 1076 136 1048 124 Z" fill="#e0b33a" />
+        <svg className="route-creator-banner-shapes" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <path
+            d="M24 100 C28 100 32 78 35 58 C38 36 40 25 43 25 C47 25 50 45 54 45 C59 45 63 4 68 4 C78 4 90 5 100 7 L100 100 Z"
+            fill="#1aa7ea"
+          />
         </svg>
         <nav className="ui-nav">
           {onBack ? (
