@@ -20,6 +20,7 @@ export interface GpxExportOptions {
   connectorIds?: string[];
   /** User-painted main-vein piece ids. */
   mainRoadIds?: string[];
+  oneDirection?: Record<string, 1 | -1>;
   /** Ordered Area-pen rings. */
   planAreas?: EditorPlanArea[];
   manualSteps?: ManualDriveStep[];
@@ -42,6 +43,7 @@ export function routeToGpx(name: string, points: LatLon[], options?: GpxExportOp
   if (options?.selectedIds?.length) meta.selectedIds = options.selectedIds;
   if (options?.connectorIds?.length) meta.connectorIds = options.connectorIds;
   if (options?.mainRoadIds?.length) meta.mainRoadIds = options.mainRoadIds;
+  if (options?.oneDirection && Object.keys(options.oneDirection).length > 0) meta.oneDirection = options.oneDirection;
   if (options?.planAreas?.length) meta.planAreas = options.planAreas;
   if (options?.manualSteps?.length) meta.manualSteps = options.manualSteps;
   if (options?.editorEdits) meta.editorEdits = options.editorEdits;

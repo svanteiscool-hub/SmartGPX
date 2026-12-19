@@ -13,6 +13,7 @@ import { buildCumulativeDistances } from './geoUtils';
 import { normalizeRoute } from './routeUtils';
 import { parseManualSteps, parsePlanAreas } from './editorPlanAreas';
 import { parseEditorEdits, type EditorEdits } from './editorEdits';
+import { parseOneDirectionMarks, type OneDirectionMarks } from './oneDirectionRoads';
 
 function parseStringIdList(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
@@ -130,6 +131,7 @@ export function extractSmartGpxMeta(gpxText: string): {
   selectedIds?: string[];
   connectorIds?: string[];
   mainRoadIds?: string[];
+  oneDirection?: OneDirectionMarks;
   planAreas?: EditorPlanArea[];
   manualSteps?: ManualDriveStep[];
   editorEdits?: EditorEdits;
@@ -155,6 +157,7 @@ export function extractSmartGpxMeta(gpxText: string): {
         selectedIds?: unknown;
         connectorIds?: unknown;
         mainRoadIds?: unknown;
+        oneDirection?: unknown;
         planAreas?: unknown;
         manualSteps?: unknown;
         editorEdits?: unknown;
@@ -190,6 +193,7 @@ export function extractSmartGpxMeta(gpxText: string): {
         selectedIds: parseStringIdList(parsed.selectedIds),
         connectorIds: parseStringIdList(parsed.connectorIds),
         mainRoadIds: parseStringIdList(parsed.mainRoadIds),
+        oneDirection: parseOneDirectionMarks(parsed.oneDirection),
         planAreas: parsePlanAreas(parsed.planAreas),
         manualSteps: parseManualSteps(parsed.manualSteps),
         editorEdits: parseEditorEdits(parsed.editorEdits),
