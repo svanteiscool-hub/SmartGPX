@@ -608,59 +608,95 @@ button.ui-list-main:active {
 
 .route-creator-header {
   grid-area: header;
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 5px 16px;
+  display: flex;
   align-items: center;
-  overflow: hidden;
-  padding: max(4px, env(safe-area-inset-top)) 16px 10px;
+  min-height: 39px;
+  padding: max(6px, env(safe-area-inset-top)) 0 6px;
   border-bottom: 1px solid var(--editor-line);
-  background: var(--editor-surface);
+  background: #1a1d26;
+  color: #f4f7fb;
 }
 
-.route-creator-banner-shapes {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
+.route-creator-header-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: min(85.3%, calc(100% - 24px));
+  margin: 0 auto;
+}
+
+.route-creator-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.route-creator-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 27px;
+  height: 27px;
+  border-radius: 8px;
+  background: #3b52ff;
+}
+
+.route-creator-mark svg {
+  width: 18px;
+  height: 18px;
 }
 
 .route-creator-header h1 {
   margin: 0;
   color: #ffffff;
-  font-size: clamp(1.35rem, 3vw, 2rem);
-  font-weight: 800;
-  letter-spacing: -0.03em;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   line-height: 1.15;
-  text-shadow: 0 1px 2px rgba(8, 16, 28, 0.55);
 }
 
 .route-creator-banner {
-  position: relative;
-  z-index: 1;
   display: grid;
-  gap: 2px;
-  width: max-content;
-  max-width: calc(100% - 8px);
-  margin-left: 46%;
-  transform: translateX(-50%);
-  text-align: center;
+  gap: 1px;
+  min-width: 0;
 }
 
 .route-creator-banner-meta {
   margin: 0;
-  color: #f4f7fb;
-  font-size: 0.75rem;
-  font-weight: 600;
-  line-height: 1.3;
-  text-shadow: 0 1px 2px rgba(8, 16, 28, 0.55);
+  color: #a7adba;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.25;
 }
 
-.route-creator-header .ui-editor-language {
-  color: #f4f7fb;
-  text-shadow: 0 1px 2px rgba(8, 16, 28, 0.45);
+.route-creator-lang {
+  display: flex;
+  flex: none;
+  padding: 3px;
+  border-radius: 999px;
+  background: #12141a;
+}
+
+.route-creator-lang button {
+  min-width: 34px;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #a7adba;
+  font: inherit;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.route-creator-lang button.active {
+  background: #4b4d68;
+  color: #ffffff;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16);
 }
 
 .route-creator-footer {
@@ -717,15 +753,8 @@ button.ui-list-main:active {
   background: var(--editor-raised);
 }
 
-.route-creator-header .ui-nav {
-  position: relative;
-  z-index: 1;
-  grid-column: 1 / -1;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  margin: 0;
-  min-height: 32px;
+.route-creator-header .ui-nav-back {
+  color: #3b52ff;
 }
 
 .ui-creator-mode.ui-segmented {
@@ -1233,16 +1262,13 @@ button.ui-list-main:active {
     padding-inline: 12px;
   }
 
-  .route-creator-header {
-    grid-template-columns: minmax(0, 1fr);
-    padding-inline: 12px;
+  .route-creator-header-inner {
+    width: calc(100% - 24px);
   }
 
-  .route-creator-header h1 {
-    font-size: 1.3rem;
+  .route-creator-banner-meta {
+    white-space: normal;
   }
-
-  .route-creator-header .ui-nav { height: 34px; }
   .route-creator-mode { padding: 5px 12px; border-right: 0; }
 
   .route-editor-panel {

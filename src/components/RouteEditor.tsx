@@ -285,6 +285,11 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
   const [language, setLanguage] = useState<'en' | 'sv'>(() =>
     localStorage.getItem(EDITOR_LANGUAGE_KEY) === 'sv' ? 'sv' : 'en');
   const t = useCallback((en: string, sv: string) => language === 'sv' ? sv : en, [language]);
+  const setEditorLanguage = useCallback((next: 'en' | 'sv') => {
+    setLanguage(next);
+    localStorage.setItem(EDITOR_LANGUAGE_KEY, next);
+    setNotice(null);
+  }, []);
   const [routeMode, setRouteMode] = useState<'auto' | 'manual'>(initialDraft.routeMode === 'manual' ? 'manual' : 'auto');
   const [manualSteps, setManualSteps] = useState<ManualDriveStep[]>(initialDraft.manualSteps ?? []);
   const [manualStart, setManualStart] = useState<ManualRoadPoint | null>(() =>
@@ -2016,38 +2021,35 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
   return (
     <div className="route-editor" lang={language}>
       <header className="route-creator-header">
-        <svg className="route-creator-banner-shapes" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          <path
-            d="M24 100 C28 100 32 78 35 58 C38 36 40 25 43 25 C47 25 50 45 54 45 C59 45 63 4 68 4 C78 4 90 5 100 7 L100 100 Z"
-            fill="#1aa7ea"
-          />
-        </svg>
-        <nav className="ui-nav">
-          {onBack ? (
-            <button type="button" className="ui-nav-back" onClick={onBack}>
-              <span aria-hidden="true">‹</span> {t('Home', 'Hem')}
-            </button>
-          ) : <span />}
-          <label className="ui-editor-language">
-            <span>{t('Language', 'Språk')}</span>
-            <select value={language} onChange={(e) => {
-              const next = e.target.value === 'sv' ? 'sv' : 'en';
-              setLanguage(next);
-              localStorage.setItem(EDITOR_LANGUAGE_KEY, next);
-              setNotice(null);
-            }}>
-              <option value="en">English</option>
-              <option value="sv">Svenska</option>
-            </select>
-          </label>
-        </nav>
-        <div className="route-creator-banner">
-          <h1>{APP_NAME}</h1>
-          <p className="route-creator-banner-meta">
-            {t(`Build: ${APP_BUILD}`, `Bygge: ${APP_BUILD}`)}
-            {' · '}
-            {t(`Version: ${APP_VERSION} (${APP_VERSION_CODE})`, `Version: ${APP_VERSION} (${APP_VERSION_CODE})`)}
-          </p>
+        <div className="route-creator-header-inner">
+          <div className="route-creator-brand">
+            {onBack ? (
+              <button type="button" className="ui-nav-back" onClick={onBack}>
+                <span aria-hidden="true">‹</span> {t('Home', 'Hem')}
+              </button>
+            ) : null}
+            <span className="route-creator-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none">
+                <path d="M3.5 15.5V8.2c0-.7.5-1.2 1.2-1.2h8.1c.7 0 1.2.5 1.2 1.2v7.3" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" />
+                <path d="M14 10.2h3.4c.4 0 .8.2 1 .6l1.8 3.2c.2.3.3.6.3 1v.5" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" />
+                <path d="M3.5 15.5h16.8" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
+                <circle cx="7.2" cy="16.6" r="1.7" stroke="#fff" strokeWidth="1.6" />
+                <circle cx="16.6" cy="16.6" r="1.7" stroke="#fff" strokeWidth="1.6" />
+              </svg>
+            </span>
+            <div className="route-creator-banner">
+              <h1>{APP_NAME}</h1>
+              <p className="route-creator-banner-meta">
+                {t(`Version: ${APP_VERSION} (${APP_VERSION_CODE})`, `Version: ${APP_VERSION} (${APP_VERSION_CODE})`)}
+                {' · '}
+                {t(`Build: ${APP_BUILD}`, `Bygge: ${APP_BUILD}`)}
+              </p>
+            </div>
+          </div>
+          <div className="route-creator-lang" role="group" aria-label={t('Language', 'Språk')}>
+            <button type="button" className={language === 'sv' ? 'active' : ''} aria-pressed={language === 'sv'} onClick={() => setEditorLanguage('sv')}>SV</button>
+            <button type="button" className={language === 'en' ? 'active' : ''} aria-pressed={language === 'en'} onClick={() => setEditorLanguage('en')}>EN</button>
+          </div>
         </div>
       </header>
 
