@@ -24,8 +24,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'apple-touch-icon.svg'],
       manifest: {
-        name: 'SmartGPX',
-        short_name: 'SmartGPX',
+        name: 'Smart Route GPX',
+        short_name: 'Smart Route GPX',
         description: 'Follow your GPX route — no rerouting',
         theme_color: '#212332',
         background_color: '#212332',

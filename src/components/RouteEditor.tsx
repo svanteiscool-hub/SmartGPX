@@ -43,6 +43,7 @@ import selectIcon from '../assets/editor-select.png';
 import { areaColor, parseManualRoadPoint, parseManualSteps, parsePlanAreas } from '../lib/editorPlanAreas';
 import { connectRoadPoints, lastLegStart, manualVisitSlices, remapManualRoute, reverseLastLeg, roadPointLocation,
   snapRoadPoint, stepBounds, stepGeometry, stepPoint } from '../lib/manualRoute';
+import { APP_BUILD, APP_NAME, APP_VERSION, APP_VERSION_CODE } from '../lib/appBuild';
 import { applyMainRoadPaint, pickupWithoutMain, restoreManualMainRoad, streetsForBuild } from '../lib/mainRoadSelection';
 import {
   cycleOneDirection,
@@ -266,7 +267,7 @@ function wholeStreet(graph: RoadGraph, seed: StreetPiece): StreetPiece[] {
 }
 
 interface RouteEditorProps {
-  onBack: () => void;
+  onBack?: () => void;
   onSaveRoute: (route: SavedRoute) => void;
 }
 
@@ -284,6 +285,11 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
   const [language, setLanguage] = useState<'en' | 'sv'>(() =>
     localStorage.getItem(EDITOR_LANGUAGE_KEY) === 'sv' ? 'sv' : 'en');
   const t = useCallback((en: string, sv: string) => language === 'sv' ? sv : en, [language]);
+  const setEditorLanguage = useCallback((next: 'en' | 'sv') => {
+    setLanguage(next);
+    localStorage.setItem(EDITOR_LANGUAGE_KEY, next);
+    setNotice(null);
+  }, []);
   const [routeMode, setRouteMode] = useState<'auto' | 'manual'>(initialDraft.routeMode === 'manual' ? 'manual' : 'auto');
   const [manualSteps, setManualSteps] = useState<ManualDriveStep[]>(initialDraft.manualSteps ?? []);
   const [manualStart, setManualStart] = useState<ManualRoadPoint | null>(() =>
@@ -610,6 +616,8 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     mapRef.current = map;
+    const mapSize = new ResizeObserver(() => map.resize());
+    mapSize.observe(containerRef.current);
     map.on('load', () => {
       const empty = collection([]);
       for (const id of [
@@ -812,6 +820,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
     });
 
     return () => {
+      mapSize.disconnect();
       map.remove();
       mapRef.current = null;
     };
@@ -2012,30 +2021,38 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
   return (
     <div className="route-editor" lang={language}>
       <header className="route-creator-header">
-        <nav className="ui-nav">
-          <button type="button" className="ui-nav-back" onClick={onBack}>
-            <span aria-hidden="true">‹</span> {t('Home', 'Hem')}
-          </button>
-          <label className="ui-editor-language">
-            <span>{t('Language', 'Språk')}</span>
-            <select value={language} onChange={(e) => {
-              const next = e.target.value === 'sv' ? 'sv' : 'en';
-              setLanguage(next);
-              localStorage.setItem(EDITOR_LANGUAGE_KEY, next);
-              setNotice(null);
-            }}>
-              <option value="en">English</option>
-              <option value="sv">Svenska</option>
-            </select>
-          </label>
-        </nav>
-        <h1>Route Creator</h1>
+        <svg className="route-creator-waves" viewBox="0 0 1280 72" preserveAspectRatio="none" aria-hidden="true">
+          <path fill="var(--sr-navy)" d="M368 72C430 72 462 34 528 24C604 12 668 52 752 30C840 8 924 46 1016 22C1100 2 1192 18 1280 10V72Z" />
+          <path fill="var(--sr-blue)" d="M456 72C514 72 542 16 612 12C690 8 748 50 834 28C922 6 1004 40 1096 18C1172 2 1232 12 1280 8V72Z" />
+        </svg>
+        <div className="route-creator-header-inner">
+          <div className="route-creator-brand">
+            {onBack ? (
+              <button type="button" className="ui-nav-back" onClick={onBack}>
+                <span aria-hidden="true">‹</span> {t('Home', 'Hem')}
+              </button>
+            ) : null}
+            <div className="route-creator-banner">
+              <h1>{APP_NAME}</h1>
+              <p className="route-creator-banner-meta">
+                {t(`Version: ${APP_VERSION} (${APP_VERSION_CODE})`, `Version: ${APP_VERSION} (${APP_VERSION_CODE})`)}
+                {' · '}
+                {t(`Build: ${APP_BUILD}`, `Bygge: ${APP_BUILD}`)}
+              </p>
+            </div>
+          </div>
+          <div className="route-creator-lang" role="group" aria-label={t('Language', 'Språk')}>
+            <button type="button" className={language === 'sv' ? 'active' : ''} aria-pressed={language === 'sv'} onClick={() => setEditorLanguage('sv')}>SV</button>
+            <button type="button" className={language === 'en' ? 'active' : ''} aria-pressed={language === 'en'} onClick={() => setEditorLanguage('en')}>EN</button>
+          </div>
+        </div>
       </header>
 
-      <div className="route-creator-mode">
+      <div className="route-editor-dock">
+        <div className="route-creator-mode">
         <div className="ui-segmented ui-creator-mode" role="group" aria-label={t('Route creation mode', 'Läge för ruttskapande')}>
           {(['auto', 'manual'] as const).map((id) => (
-            <button key={id} type="button" className={routeMode === id ? 'active' : ''}
+            <button key={id} type="button" className={`${routeMode === id ? 'active' : ''}${id === 'manual' ? ' ui-manual-mode' : ''}`}
               aria-pressed={routeMode === id}
               onClick={() => {
                 if (routeMode === id) return;
@@ -2120,6 +2137,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
                 {t('Watch demo', 'Visa demo')}
               </button>
             </div>
+            <div className="ui-panel-block">
             <div className="ui-segmented ui-editor-tools" role="group" aria-label={t('Manual tools', 'Manuella verktyg')}>
               <button type="button" className={tool === 'drive' ? 'active' : ''} aria-pressed={tool === 'drive'}
                 onClick={() => { setTool('drive'); setNotice(null); }}>{t('Route points', 'Ruttpunkter')}</button>
@@ -2132,28 +2150,32 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
                 {t('One direction', 'En riktning')}
               </button>
             </div>
-            {tool === 'oneway' && <p className="ui-notice" role="status">{toolHelp.oneway}</p>}
-            {tool === 'pen' && <p className="ui-notice" role="status">{t(
-              'Draw the missing road. Start or end the line on an existing street to connect it.',
-              'Rita vägen som saknas. Börja eller sluta på en befintlig gata så att vägen ansluts.')}</p>}
-            <ol className="ui-manual-steps">
-              <li aria-current={graph && tool === 'drive' && !manualStart ? 'step' : undefined}>
-                {t('Tap the street where you want to start.', 'Tryck på gatan där du vill börja.')}
-              </li>
-              <li aria-current={graph && tool === 'drive' && manualStart ? 'step' : undefined}>
-                {t('Tap your next point. Keep tapping to extend the route.', 'Tryck på nästa punkt. Fortsätt trycka för att förlänga rutten.')}
-              </li>
-              <li>{t('Preview, then save or download.', 'Förhandsvisa och spara eller ladda ner.')}</li>
-            </ol>
-            <p className="ui-footnote">{t('Tap both ends of a street to connect it in one go. The arrow shows the route’s end and direction.',
-              'Tryck vid gatans båda ändar för att ansluta hela gatan. Pilen visar ruttens slut och färdriktning.')}</p>
-            <p className="ui-footnote">{t('Hold the mouse wheel and drag to pan with any tool.',
-              'Håll ned mushjulet och dra för att flytta kartan med valfritt verktyg.')}</p>
+            </div>
+            <details className="ui-instructions">
+              <summary>{t('Instructions', 'Instruktioner')}</summary>
+              <ol className="ui-manual-steps">
+                <li aria-current={graph && tool === 'drive' && !manualStart ? 'step' : undefined}>
+                  {t('Tap the street where you want to start.', 'Tryck på gatan där du vill börja.')}
+                </li>
+                <li aria-current={graph && tool === 'drive' && manualStart ? 'step' : undefined}>
+                  {t('Tap your next point. Keep tapping to extend the route.', 'Tryck på nästa punkt. Fortsätt trycka för att förlänga rutten.')}
+                </li>
+                <li>{t('Preview, then save or download.', 'Förhandsvisa och spara eller ladda ner.')}</li>
+              </ol>
+              <p className="ui-footnote">{t('Route points: tap the street where you want to start, then keep tapping to extend the route. Tap both ends of a street to connect it in one go. The arrow shows the route’s end and direction.',
+                'Ruttpunkter: tryck på gatan där du vill börja och fortsätt trycka för att förlänga rutten. Tryck vid gatans båda ändar för att ansluta hela gatan. Pilen visar ruttens slut och färdriktning.')}</p>
+              <p className="ui-footnote">{t('Pen: draw the missing road. Start or end the line on an existing street to connect it.',
+                'Penna: rita vägen som saknas. Börja eller sluta på en befintlig gata så att vägen ansluts.')}</p>
+              <p className="ui-footnote">{toolHelp.oneway}</p>
+              <p className="ui-footnote">{t('Hold the mouse wheel and drag to pan with any tool.',
+                'Håll ned mushjulet och dra för att flytta kartan med valfritt verktyg.')}</p>
+            </details>
             {manualStart && <p className="ui-footnote" aria-live="polite">
               {lastStep ? t(`Connections: ${manualSteps.filter((s) => s.endOfLeg !== false).length}`,
                 `Anslutningar: ${manualSteps.filter((s) => s.endOfLeg !== false).length}`)
-                : t('Start set. Tap your next point.', 'Starten är vald. Tryck på nästa punkt.')}
+                : t('Start set', 'Starten är vald')}
             </p>}
+            <div className="ui-panel-block ui-panel-actions">
             <div className="ui-manual-actions">
               <button type="button" className="ui-button ui-button-tinted" disabled={!returnLeg.length}
                 onClick={() => updateManual([...manualSteps, ...returnLeg])}>
@@ -2180,6 +2202,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
                 setIsPlaying(false);
                 setNotice(null);
               }}>{t('Preview route', 'Förhandsvisa rutten')}</button>
+            </div>
             {notice && <p className="ui-notice" role="status">{notice}</p>}
             <ul className="route-editor-legend ui-manual-legend">
               <li><span style={{ background: MANUAL_PATH_COLOR }} /> {t('One pass', 'En körning')}</li>
@@ -2306,6 +2329,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         </div>
 
         {routeMode === 'auto' && <>
+        <div className="ui-panel-block ui-panel-tools">
         <div className="ui-manual-heading">
           <h2 className="ui-section-header">{t('Map tools', 'Kartverktyg')}</h2>
         </div>
@@ -2330,6 +2354,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
               <span>{label}</span>
             </button>
           ))}
+        </div>
         </div>
         <p className="ui-footnote">
           {toolHelp[tool]}{' '}
@@ -2369,6 +2394,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
           </button>
         </div>
 
+        <div className="ui-panel-block ui-panel-actions">
         <button
           type="button"
           className="ui-button ui-button-filled"
@@ -2393,6 +2419,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
             ? t(`New version (${exploreVersion + 1})`, `Ny version (${exploreVersion + 1})`)
             : t('New version', 'Ny version')}
         </button>
+        </div>
         <p className="ui-footnote">
           {t('New version tries a different main road. Side streets still follow Right → Straight → Left → Back.',
             'En ny version provar en annan huvudväg. Sidogator följer fortfarande Höger → Rakt fram → Vänster → Tillbaka.')}
@@ -2544,7 +2571,19 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
           <li><span style={{ background: '#b05050' }} /> {t('One-way', 'Enkelriktad')}</li>
         </ul>}
       </aside>
+      </div>
       <div ref={containerRef} className="route-editor-map" />
+      <footer className="route-creator-footer">
+        <p>
+          Street geometry is ©{' '}
+          <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>
+          , available under the Open Database License (ODbL).
+          {' '}
+          through-roads-v1.json is derived from the{' '}
+          <a href="https://download.bbbike.org/osm/bbbike/Stockholm/">BBBike Stockholm extract</a>
+          {' '}dated December 12, 2026.
+        </p>
+      </footer>
       {guideOpen && <RouteCreatorGuide key={routeMode} mode={routeMode} t={t} onClose={() => setGuideOpen(false)} />}
     </div>
   );
