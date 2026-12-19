@@ -1160,9 +1160,13 @@ button.ui-list-main:active {
   margin-bottom: 8px;
 }
 
-.route-editor-panel .ui-instructions .ui-footnote,
-.route-editor-panel .ui-instructions .ui-manual-steps {
+.route-editor-panel .ui-instructions .ui-footnote {
   padding: 0;
+  color: var(--sr-white);
+}
+
+.route-editor-panel .ui-instructions .ui-manual-steps {
+  padding: 0 0 0 1.5em;
   color: var(--sr-white);
 }
 
