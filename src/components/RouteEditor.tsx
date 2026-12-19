@@ -2169,18 +2169,6 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
               <p className="ui-footnote">{toolHelp.oneway}</p>
               <p className="ui-footnote">{t('Hold the mouse wheel and drag to pan with any tool.',
                 'Håll ned mushjulet och dra för att flytta kartan med valfritt verktyg.')}</p>
-              <p className="ui-footnote">{t('Tap a street on the map. Try zooming in if the streets are close together.',
-                'Tryck på en gata på kartan. Zooma in om gatorna ligger nära varandra.')}</p>
-              <p className="ui-footnote">{t('This is the current point. Tap farther along the street.',
-                'Det här är den aktuella punkten. Tryck längre fram på gatan.')}</p>
-              <p className="ui-footnote">{t('No driveable connection. Try another point or check one-way streets.',
-                'Ingen körbar förbindelse. Prova en annan punkt eller kontrollera enkelriktade gator.')}</p>
-              <p className="ui-footnote">{t('Start or end the line on a street so it connects to the route.',
-                'Börja eller sluta linjen på en gata så att den ansluter till rutten.')}</p>
-              <p className="ui-footnote">{t('Road added. Tap a point to continue your route.',
-                'Vägen har lagts till. Tryck på en punkt för att fortsätta rutten.')}</p>
-              <p className="ui-footnote">{t('This road would change the existing route. Try connecting at a nearby junction.',
-                'Vägen skulle ändra den befintliga rutten. Prova att ansluta vid en närliggande korsning.')}</p>
             </details>
             {manualStart && <p className="ui-footnote" aria-live="polite">
               {lastStep ? t(`Connections: ${manualSteps.filter((s) => s.endOfLeg !== false).length}`,
@@ -2215,20 +2203,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
                 setNotice(null);
               }}>{t('Preview route', 'Förhandsvisa rutten')}</button>
             </div>
-            {notice && ![
-              t('Tap a street on the map. Try zooming in if the streets are close together.',
-                'Tryck på en gata på kartan. Zooma in om gatorna ligger nära varandra.'),
-              t('This is the current point. Tap farther along the street.',
-                'Det här är den aktuella punkten. Tryck längre fram på gatan.'),
-              t('No driveable connection. Try another point or check one-way streets.',
-                'Ingen körbar förbindelse. Prova en annan punkt eller kontrollera enkelriktade gator.'),
-              t('Start or end the line on a street so it connects to the route.',
-                'Börja eller sluta linjen på en gata så att den ansluter till rutten.'),
-              t('This road would change the existing route. Try connecting at a nearby junction.',
-                'Vägen skulle ändra den befintliga rutten. Prova att ansluta vid en närliggande korsning.'),
-              t('Road added. Tap a point to continue your route.',
-                'Vägen har lagts till. Tryck på en punkt för att fortsätta rutten.'),
-            ].includes(notice) && <p className="ui-notice" role="status">{notice}</p>}
+            {notice && <p className="ui-notice" role="status">{notice}</p>}
             <ul className="route-editor-legend ui-manual-legend">
               <li><span style={{ background: MANUAL_PATH_COLOR }} /> {t('One pass', 'En körning')}</li>
               <li><span style={{ background: MANUAL_REPEAT_COLOR }} /> {t('Two or more passes', 'Två körningar eller fler')}</li>

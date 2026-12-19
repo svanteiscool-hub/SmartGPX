@@ -863,7 +863,7 @@ button.ui-list-main:active {
 .route-editor .ui-notice {
   border-radius: 18px;
   background: color-mix(in srgb, var(--sr-yellow) 16%, var(--sr-black));
-  color: var(--sr-yellow);
+  color: var(--sr-white);
 }
 
 .route-creator-header .ui-nav-back {
