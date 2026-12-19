@@ -39,3 +39,15 @@ export function applyMainRoadPaint(
   }
   return { selected: nextSel, mainRoad: nextMain };
 }
+
+/**
+ * Leave Manual Main Road. Painted pieces become ordinary blue pickups again,
+ * including a stretch that was painted without a prior click-to-select.
+ * Auto then chooses its own main road on top of that restored selection.
+ */
+export function restoreManualMainRoad(
+  selected: Iterable<string>,
+  mainRoad: Iterable<string>,
+): { selected: Set<string>; mainRoad: Set<string> } {
+  return { selected: new Set([...selected, ...mainRoad]), mainRoad: new Set() };
+}
