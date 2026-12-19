@@ -1,7 +1,8 @@
 import { angleDifference, haversineDistance } from './geoUtils';
 import { arcPiece, arcReverse, forwardArc, type LatLon, type RoadGraph } from './roadGraph';
 import type { ManualDriveStep, PlowMode } from '../types';
-import { collectPocket, planPocketCircuit, turnRank } from './pocketCircuit';
+import { collectPocket, planOpenPocketWalk, planPocketCircuit, turnRank } from './pocketCircuit';
+import { graphForOneDirection } from './oneDirectionRoads';
 import { manualVisitSlices, sameRoadPoint, stepBounds, stepGeometry, stepPoint } from './manualRoute';
 
 export interface DoubleCoverTour {
@@ -80,6 +81,8 @@ export interface TourExploreOptions {
   areas?: readonly PlanAreaInput[];
   /** Auto-pick a spine inside each area, or use painted main roads. */
   veinMode?: VeinMode;
+  /** User marks that a piece may be driven in only one direction. */
+  oneDirection?: Record<string, 1 | -1>;
 }
 
 /** Full drive signature. */
@@ -603,8 +606,24 @@ function buildAlongMainVeinRslb(
     append(approach, true);
   }
 
+  const failed = new Set<number>();
   const service = (edges: ReturnType<typeof collectPocket>, heading: number) => {
-    append(planPocketCircuit(graph, edges, cover, heading));
+    let driven: number[] | null = null;
+    try {
+      driven = planPocketCircuit(graph, edges, cover, heading);
+    } catch {
+      driven = planOpenPocketWalk(graph, edges, cover, heading);
+    }
+    const covered = new Set((driven ?? []).map(arcPiece));
+    if (!driven?.length || edges.some(({ arc }) => !covered.has(arcPiece(arc)))) {
+      for (const { arc } of edges) {
+        const piece = arcPiece(arc);
+        pending.delete(piece);
+        failed.add(piece);
+      }
+      return;
+    }
+    append(driven);
     for (const { arc } of edges) pending.delete(arcPiece(arc));
   };
   // Painted leftovers stay main-road walls, but they are still a spine: side
@@ -753,7 +772,8 @@ function buildAlongMainVeinRslb(
     return back ? { out, back, end } : null;
   };
   const relocated = new Set<number>();
-  while (pending.size > 0) {
+  let islandGuard = 0;
+  while (pending.size > 0 && islandGuard++ < pieces.length + 8) {
     const link = hasWork(node) ? { out: [], back: [], end: node } :
       islandLink(false) ?? islandLink(true);
     if (!link) {
@@ -780,7 +800,7 @@ function buildAlongMainVeinRslb(
   }
   const driven = new Set(arcs.map(arcPiece));
   const unreachablePieceIds = pieces
-    .filter((piece) => pending.has(piece) || graph.pieces[piece].oneway !== 0 ||
+    .filter((piece) => pending.has(piece) || failed.has(piece) || graph.pieces[piece].oneway !== 0 ||
       (veinPieces.has(piece) && !driven.has(piece)))
     .map((piece) => graph.pieces[piece].id);
   return { arcs, transit, connectorPieces, unreachablePieceIds };
@@ -859,8 +879,12 @@ function buildOrderedAreasTour(
       destinations.add(piece.fromNode);
       destinations.add(piece.toNode);
     }
+    const marked = explore?.oneDirection ?? {};
     const link = destinations.size > 0
-      ? graph.fastestPath(node, (n) => destinations.has(n))
+      ? graph.shortestPath([node], (n) => destinations.has(n), undefined, (arc) => {
+        const seconds = graph.pieces[arcPiece(arc)].travelSeconds;
+        return marked[graph.pieces[arcPiece(arc)].id] ? seconds * 0.25 : seconds;
+      })
       : null;
     if (!link) {
       allUnreachable.push(...areaPieces.map((i) => graph.pieces[i].id));
@@ -920,11 +944,12 @@ export function buildDoubleCoverTour(
   _planStyle?: unknown,
   explore?: TourExploreOptions,
 ): DoubleCoverTour | null {
-  const { pieces, skippedOnewayIds } = drivableSelection(graph, selectedIds);
-  const withMain = withManualMainPieces(graph, pieces, explore);
+  const routed = graphForOneDirection(graph, explore?.oneDirection ?? {});
+  const { pieces, skippedOnewayIds } = drivableSelection(routed, selectedIds);
+  const withMain = withManualMainPieces(routed, pieces, explore);
   if (withMain.length === 0) return null;
-  const startNode = resolveStartNode(graph, withMain, requestedStartNode);
-  return buildOrderedAreasTour(graph, withMain, startNode, 'side', explore, skippedOnewayIds);
+  const startNode = resolveStartNode(routed, withMain, requestedStartNode);
+  return buildOrderedAreasTour(routed, withMain, startNode, 'side', explore, skippedOnewayIds);
 }
 
 export async function buildSingleCoverTourAsync(
@@ -935,14 +960,15 @@ export async function buildSingleCoverTourAsync(
   _planStyle?: unknown,
   explore?: TourExploreOptions,
 ): Promise<DoubleCoverTour | null> {
-  const pieces = withManualMainPieces(graph, selectedPieces(graph, selectedIds), explore);
+  const routed = graphForOneDirection(graph, explore?.oneDirection ?? {});
+  const pieces = withManualMainPieces(routed, selectedPieces(routed, selectedIds), explore);
   if (pieces.length === 0) return null;
   onProgress?.('Building RSLB route…', 0.2);
   await yieldToUi();
-  const startNode = resolveStartNode(graph, pieces, requestedStartNode);
+  const startNode = resolveStartNode(routed, pieces, requestedStartNode);
   onProgress?.('Clearing areas…', 0.6);
   await yieldToUi();
-  const tour = buildOrderedAreasTour(graph, pieces, startNode, 'back', explore, []);
+  const tour = buildOrderedAreasTour(routed, pieces, startNode, 'back', explore, []);
   onProgress?.('Route ready', 1);
   return tour;
 }
@@ -954,8 +980,9 @@ export function buildSingleCoverTour(
   _planStyle?: unknown,
   explore?: TourExploreOptions,
 ): DoubleCoverTour | null {
-  const pieces = withManualMainPieces(graph, selectedPieces(graph, selectedIds), explore);
+  const routed = graphForOneDirection(graph, explore?.oneDirection ?? {});
+  const pieces = withManualMainPieces(routed, selectedPieces(routed, selectedIds), explore);
   if (pieces.length === 0) return null;
-  const startNode = resolveStartNode(graph, pieces, requestedStartNode);
-  return buildOrderedAreasTour(graph, pieces, startNode, 'back', explore, []);
+  const startNode = resolveStartNode(routed, pieces, requestedStartNode);
+  return buildOrderedAreasTour(routed, pieces, startNode, 'back', explore, []);
 }

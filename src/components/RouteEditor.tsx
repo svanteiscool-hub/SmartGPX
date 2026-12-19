@@ -44,6 +44,13 @@ import { areaColor, parseManualRoadPoint, parseManualSteps, parsePlanAreas } fro
 import { connectRoadPoints, lastLegStart, manualVisitSlices, remapManualRoute, reverseLastLeg, roadPointLocation,
   snapRoadPoint, stepBounds, stepGeometry, stepPoint } from '../lib/manualRoute';
 import { applyMainRoadPaint, pickupWithoutMain, restoreManualMainRoad, streetsForBuild } from '../lib/mainRoadSelection';
+import {
+  cycleOneDirection,
+  graphForOneDirection,
+  parseOneDirectionMarks,
+  remapOneDirectionMarks,
+  type OneDirectionMarks,
+} from '../lib/oneDirectionRoads';
 import { shortRoadSelectionGaps } from '../lib/roadSelectionGaps';
 import { Capacitor } from '@capacitor/core';
 import { useGpxFileInput } from '../hooks/useGpxFileInput';
@@ -90,6 +97,7 @@ const MANUAL_REPEAT_COLOR = '#f5c518';
 const GAP_COLOR = '#f59e0b';
 const GAP_STROKE_COLOR = '#111827';
 const GAP_LINE_COLOR = '#f59e0b';
+const ONE_DIRECTION_COLOR = '#14b8a6';
 
 function formatIrlDriveTime(seconds: number): string {
   const total = Math.max(0, Math.round(seconds));
@@ -109,6 +117,7 @@ interface EditorDraft {
   selected: string[];
   mainRoad: string[];
   connectorIds: string[];
+  oneDirection?: OneDirectionMarks;
   planAreas?: EditorPlanArea[];
   serviceArea?: ServiceAreaId;
   routeMode?: 'auto' | 'manual';
@@ -123,11 +132,12 @@ interface Snapshot {
   selected: string[];
   mainRoad: string[];
   connectorIds: string[];
+  oneDirection: OneDirectionMarks;
   startNode: number | null;
   planAreas: EditorPlanArea[];
 }
 
-type Tool = 'select' | 'pen' | 'eraser' | 'main' | 'area' | 'start' | 'drive';
+type Tool = 'select' | 'pen' | 'eraser' | 'main' | 'oneway' | 'area' | 'start' | 'drive';
 
 const roadIndex = new RoadSnapIndex();
 const cachedBaseWaysByArea: Partial<Record<ServiceAreaId, RoadWay[]>> = {};
@@ -145,6 +155,7 @@ function loadDraft(): EditorDraft {
     selected: [],
     mainRoad: [],
     connectorIds: [],
+    oneDirection: {},
     planAreas: [],
     startNode: null,
     edits: EMPTY_EDITS,
@@ -173,6 +184,7 @@ function loadDraft(): EditorDraft {
         ? [...restored.selected]
         : [...pickupWithoutMain(parsed.selected ?? [], parsed.mainRoad ?? [])],
       mainRoad: restored ? [] : (parsed.mainRoad ?? []),
+      oneDirection: parseOneDirectionMarks(parsed.oneDirection),
       planAreas: parsePlanAreas(parsed.planAreas) ?? [],
       manualSteps: parseManualSteps(parsed.manualSteps) ?? [],
       manualStart: parseManualRoadPoint(parsed.manualStart),
@@ -292,6 +304,9 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
   const [connectorIds, setConnectorIds] = useState<Set<string>>(
     () => new Set(initialDraft.connectorIds ?? []),
   );
+  const [oneDirection, setOneDirection] = useState<OneDirectionMarks>(
+    () => parseOneDirectionMarks(initialDraft.oneDirection),
+  );
   const [startNode, setStartNode] = useState<number | null>(initialDraft.startNode);
   const [tool, setTool] = useState<Tool>(initialDraft.routeMode === 'manual' ? 'drive' : 'select');
   const [notice, setNotice] = useState<string | null>(null);
@@ -328,6 +343,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
     selected,
     mainRoad,
     connectorIds,
+    oneDirection,
     startNode,
     baseWays,
     area,
@@ -344,6 +360,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
     selected,
     mainRoad,
     connectorIds,
+    oneDirection,
     startNode,
     baseWays,
     area,
@@ -367,6 +384,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
       selected: [...selected],
       mainRoad: [...mainRoad],
       connectorIds: [...connectorIds],
+      oneDirection,
       planAreas,
       manualSteps,
       manualStart,
@@ -376,7 +394,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
       edits,
     };
     localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-  }, [name, plowMode, veinMode, selected, mainRoad, connectorIds, planAreas, manualSteps, manualStart, routeMode, area, startNode, edits, graph,
+  }, [name, plowMode, veinMode, selected, mainRoad, connectorIds, oneDirection, planAreas, manualSteps, manualStart, routeMode, area, startNode, edits, graph,
     baseWays, initialDraft.streetGraphVersion]);
 
   // Load selected municipality streets once per session.
@@ -432,6 +450,11 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
       setSelected(pickupWithoutMain(restoreIds(pickup), restoredMain));
       setMainRoad(restoredMain);
       setConnectorIds(restoreIds(links));
+      const restoredMarks: OneDirectionMarks = {};
+      for (const [id, dir] of Object.entries(stateRef.current.oneDirection)) {
+        for (const inherited of restoreIds(new Set([id]))) restoredMarks[inherited] = dir;
+      }
+      setOneDirection(restoredMarks);
       if (before && (steps.length || start)) {
         const manual = remapManualRoute(before, first, steps, start);
         if (manual) {
@@ -451,6 +474,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
       selected?: Set<string>;
       mainRoad?: Set<string>;
       connectorIds?: Set<string>;
+      oneDirection?: OneDirectionMarks;
       startNode?: number | null;
       planAreas?: EditorPlanArea[];
       protectManual?: boolean;
@@ -459,7 +483,8 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
       const manual = cur.graph && next.graph && (cur.manualStart || cur.manualSteps.length)
         ? remapManualRoute(cur.graph, next.graph, cur.manualSteps, cur.manualStart)
         : undefined;
-      const valid = manual && next.graph && resolveManualArcs(next.graph, manual.steps);
+      const valid = manual && next.graph && resolveManualArcs(
+        graphForOneDirection(next.graph, next.oneDirection ?? cur.oneDirection), manual.steps);
       if (next.protectManual && manual !== undefined && !valid) return false;
       if (manual && valid) {
         setManualSteps(manual.steps);
@@ -473,6 +498,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
             selected: [...cur.selected],
             mainRoad: [...cur.mainRoad],
             connectorIds: [...cur.connectorIds],
+            oneDirection: { ...cur.oneDirection },
             startNode: cur.startNode,
             planAreas: cur.planAreas,
           },
@@ -495,6 +521,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         }
       }
       if (next.connectorIds) setConnectorIds(next.connectorIds);
+      if (next.oneDirection) setOneDirection(next.oneDirection);
       if (next.startNode !== undefined) setStartNode(next.startNode);
       if (next.planAreas) setPlanAreas(next.planAreas);
       invalidateBuild();
@@ -512,7 +539,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
       if (last.edits !== cur.edits && cur.baseWays) {
         const next = buildEditedGraph(cur.baseWays, last.edits);
         const manual = cur.graph && remapManualRoute(cur.graph, next, cur.manualSteps, cur.manualStart);
-        if (manual && resolveManualArcs(next, manual.steps)) {
+        if (manual && resolveManualArcs(graphForOneDirection(next, parseOneDirectionMarks(last.oneDirection)), manual.steps)) {
           setManualSteps(manual.steps);
           setManualStart(manual.start);
         }
@@ -522,6 +549,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
       setSelected(new Set(last.selected));
       setMainRoad(new Set(last.mainRoad ?? []));
       setConnectorIds(new Set(last.connectorIds ?? []));
+      setOneDirection(parseOneDirectionMarks(last.oneDirection));
       setStartNode(last.startNode);
       setPlanAreas(last.planAreas);
       return stack.slice(0, -1);
@@ -590,6 +618,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         'selected',
         'connectors',
         'vein',
+        'one-direction',
         'plan-areas',
         'marks',
         'coverage',
@@ -653,6 +682,17 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
           'line-color': CONNECTOR_COLOR,
           'line-width': width(2, 6),
           'line-dasharray': [1.2, 1.2],
+        },
+      });
+      map.addLayer({
+        id: 'one-direction',
+        type: 'line',
+        source: 'one-direction',
+        layout: selectionStroke,
+        paint: {
+          'line-color': ONE_DIRECTION_COLOR,
+          'line-width': width(4, 11),
+          'line-opacity': 0.9,
         },
       });
       map.addLayer({
@@ -814,7 +854,8 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         for (const index of nextGraph.piecesByWay.get(result.wayId) ?? []) nextSel.add(nextGraph.pieces[index].id);
       }
       if (!commit({ edits: result.edits, graph: nextGraph, selected: nextSel, protectManual: mode === 'manual',
-        mainRoad: inheritSelection(g, nextGraph, main), connectorIds: inheritSelection(g, nextGraph, links) })) {
+        mainRoad: inheritSelection(g, nextGraph, main), connectorIds: inheritSelection(g, nextGraph, links),
+        oneDirection: remapOneDirectionMarks(g, nextGraph, stateRef.current.oneDirection) })) {
         setNotice(t('This road would change the existing route. Try connecting at a nearby junction.',
           'Vägen skulle ändra den befintliga rutten. Prova att ansluta vid en närliggande korsning.'));
         return;
@@ -829,19 +870,21 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
 
   const finishEraser = useCallback(
     (brush: LatLon[]) => {
-      const { edits: curEdits, graph: g, selected: sel, mainRoad: main, baseWays: base } = stateRef.current;
+      const { edits: curEdits, graph: g, selected: sel, mainRoad: main, oneDirection: marks, baseWays: base } = stateRef.current;
       if (!g || !base || brush.length === 0) return;
       const path = brush.length === 1 ? [brush[0], brush[0]] : brush;
       const radiusM = metersPerPixel(path[0].lat) * ERASER_RADIUS_PX;
-      const marked = new Set([...sel, ...main]);
+      const marked = new Set([...sel, ...main, ...Object.keys(marks)]);
 
       let nextEdits = cutUnderBrush(curEdits, g, marked, path, radiusM);
       let nextGraph = buildEditedGraph(base, nextEdits);
       let nextSel = inheritSelection(g, nextGraph, sel);
       let nextMain = inheritSelection(g, nextGraph, main);
-      for (const id of piecesUnderBrush(nextGraph, new Set([...nextSel, ...nextMain]), path, radiusM)) {
+      let nextMarks = remapOneDirectionMarks(g, nextGraph, marks);
+      for (const id of piecesUnderBrush(nextGraph, new Set([...nextSel, ...nextMain, ...Object.keys(nextMarks)]), path, radiusM)) {
         nextSel.delete(id);
         nextMain.delete(id);
+        delete nextMarks[id];
       }
 
       // A drawn street with nothing selected left is removed entirely.
@@ -859,11 +902,13 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         const pruned = buildEditedGraph(base, nextEdits);
         nextSel = inheritSelection(nextGraph, pruned, nextSel);
         nextMain = inheritSelection(nextGraph, pruned, nextMain);
+        nextMarks = remapOneDirectionMarks(nextGraph, pruned, nextMarks);
         nextGraph = pruned;
       }
 
-      if (nextSel.size === sel.size && nextMain.size === main.size && nextEdits === curEdits) return;
-      commit({ edits: nextEdits, graph: nextGraph, selected: nextSel, mainRoad: nextMain });
+      if (nextSel.size === sel.size && nextMain.size === main.size && nextEdits === curEdits &&
+        Object.keys(nextMarks).length === Object.keys(marks).length) return;
+      commit({ edits: nextEdits, graph: nextGraph, selected: nextSel, mainRoad: nextMain, oneDirection: nextMarks });
     },
     [commit, metersPerPixel],
   );
@@ -894,6 +939,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
           explore?.manualVeinIds ??
           (veinMode === 'manual' && mainRoad.size > 0 ? [...mainRoad] : undefined),
         areas: explore?.areas ?? planAreas,
+        oneDirection: explore?.oneDirection ?? oneDirection,
       };
 
       try {
@@ -960,15 +1006,18 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         }
       }
     },
-    [plowMode, veinMode, exploreVersion, mainRoad, planAreas, t],
+    [plowMode, veinMode, exploreVersion, mainRoad, oneDirection, planAreas, t],
   );
 
   const builtRef = useRef(built);
   builtRef.current = built;
-  const manualArcs = useMemo(() => graph ? resolveManualArcs(graph, manualSteps) : [], [graph, manualSteps]);
+  const manualArcs = useMemo(
+    () => graph ? resolveManualArcs(graphForOneDirection(graph, oneDirection), manualSteps) : [],
+    [graph, manualSteps, oneDirection],
+  );
   const lastStep = manualSteps.at(-1);
   const returnLeg = useMemo(() => graph && manualArcs && manualSteps.length
-    ? reverseLastLeg(graph, manualSteps) : [], [graph, manualArcs, manualSteps]);
+    ? reverseLastLeg(graphForOneDirection(graph, oneDirection), manualSteps) : [], [graph, manualArcs, manualSteps, oneDirection]);
 
   /** Put the start exactly where clicked/dropped on a selected street. Works any time. */
   const placeStart = useCallback(
@@ -1013,7 +1062,10 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
 
       const hadRoute = builtRef.current !== null;
       setNotice(null);
-      commit({ edits: nextEdits, graph: nextGraph, selected: nextSel, mainRoad: nextMain, startNode: node });
+      commit({
+        edits: nextEdits, graph: nextGraph, selected: nextSel, mainRoad: nextMain, startNode: node,
+        oneDirection: nextGraph === g ? stateRef.current.oneDirection : remapOneDirectionMarks(g, nextGraph, stateRef.current.oneDirection),
+      });
       if (hadRoute) void runBuild(nextGraph, nextSel, node, false);
     },
     [commit, metersPerPixel, runBuild, t],
@@ -1096,12 +1148,12 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
           updateManual([], target);
           return;
         }
-        if (!resolveManualArcs(g, steps) || !g.getPiece(current.pieceId)) {
+        if (!resolveManualArcs(graphForOneDirection(g, stateRef.current.oneDirection), steps) || !g.getPiece(current.pieceId)) {
           setNotice(t('A saved point no longer matches the map. Undo or clear the route.',
             'En sparad punkt stämmer inte längre med kartan. Ångra eller rensa rutten.'));
           return;
         }
-        const leg = connectRoadPoints(g, current, target);
+        const leg = connectRoadPoints(graphForOneDirection(g, stateRef.current.oneDirection), current, target);
         if (leg?.length) updateManual([...steps, ...leg]);
         else setNotice(leg
           ? t('This is the current point. Tap farther along the street.', 'Det här är den aktuella punkten. Tryck längre fram på gatan.')
@@ -1128,6 +1180,30 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         const painted = applyMainRoadPaint(sel, main, [piece.id], !main.has(piece.id));
         commit({ selected: painted.selected, mainRoad: painted.mainRoad });
         setBuilt(null);
+        return;
+      }
+
+      if (toolRef.current === 'oneway') {
+        const piece = g.nearestPiece(lat, lng, clickToleranceM(lat));
+        if (!piece) return;
+        if (piece.oneway !== 0) {
+          setNotice(t(`${piece.name ?? 'This street'} is already one-way on the map.`,
+            `${piece.name ?? 'Gatan'} är redan enkelriktad på kartan.`));
+          return;
+        }
+        const { oneDirection: marks } = stateRef.current;
+        const nextMarks = { ...marks };
+        const cycled = cycleOneDirection(nextMarks[piece.id]);
+        if (cycled) nextMarks[piece.id] = cycled;
+        else delete nextMarks[piece.id];
+        commit({ oneDirection: nextMarks });
+        setNotice(cycled === 1
+          ? t('One direction: along the street arrows. Click again to reverse.',
+            'En riktning: längs pilarna. Klicka igen för att vända.')
+          : cycled === -1
+            ? t('One direction: reversed. Click again to clear.',
+              'En riktning: omvänd. Klicka igen för att ta bort.')
+            : t('One-direction mark cleared.', 'Markeringen för en riktning är borttagen.'));
         return;
       }
 
@@ -1167,6 +1243,19 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         const painted = applyMainRoadPaint(sel, main, wholeStreet(g, piece).map((p) => p.id), true);
         commit({ selected: painted.selected, mainRoad: painted.mainRoad });
         setBuilt(null);
+        return;
+      }
+      if (toolRef.current === 'oneway') {
+        const { oneDirection: marks } = stateRef.current;
+        const nextMarks = { ...marks };
+        const cycled = cycleOneDirection(nextMarks[piece.id]);
+        for (const stretch of wholeStreet(g, piece)) {
+          if (stretch.oneway !== 0) continue;
+          if (cycled) nextMarks[stretch.id] = cycled;
+          else delete nextMarks[stretch.id];
+        }
+        commit({ oneDirection: nextMarks });
+        setNotice(null);
         return;
       }
       if (toolRef.current !== 'select') return;
@@ -1325,7 +1414,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     map.getCanvas().style.cursor =
-      tool === 'start' || tool === 'pen' || tool === 'main' || tool === 'area'
+      tool === 'start' || tool === 'pen' || tool === 'main' || tool === 'oneway' || tool === 'area'
         ? 'crosshair'
         : tool === 'eraser'
           ? 'none'
@@ -1481,6 +1570,43 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
     (map.getSource('marks') as maplibregl.GeoJSONSource).setData(collection([]));
   }, [built, graph, mainRoad, connectorIds, mapReady, routeMode, veinMode]);
 
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const features = graph
+      ? Object.entries(oneDirection).flatMap(([id, dir]) => {
+        const piece = graph.getPiece(id);
+        if (!piece) return [];
+        const points = dir === 1 ? piece.points : [...piece.points].reverse();
+        return [lineFeature(points, { dir })];
+      })
+      : [];
+    (map.getSource('one-direction') as maplibregl.GeoJSONSource | undefined)?.setData(collection(features));
+    const markers = graph
+      ? Object.entries(oneDirection).flatMap(([id, dir]) => {
+        const piece = graph.getPiece(id);
+        if (!piece) return [];
+        const mid = piece.points[Math.floor(piece.points.length / 2)] ?? piece.points[0];
+        const next = piece.points[Math.min(piece.points.length - 1, Math.floor(piece.points.length / 2) + 1)] ?? mid;
+        const from = dir === 1 ? mid : next;
+        const to = dir === 1 ? next : mid;
+        const element = document.createElement('span');
+        element.textContent = '▶';
+        element.style.color = ONE_DIRECTION_COLOR;
+        element.style.fontSize = '14px';
+        element.style.textShadow = '0 0 2px #042f2e';
+        element.setAttribute('role', 'img');
+        element.setAttribute('aria-label', t('One-direction road', 'Väg i en riktning'));
+        return [new maplibregl.Marker({
+          element,
+          rotationAlignment: 'map',
+          rotation: bearing(from.lat, from.lon, to.lat, to.lon) - 90,
+        }).setLngLat([mid.lon, mid.lat]).addTo(map)];
+      })
+      : [];
+    return () => { markers.forEach((marker) => marker.remove()); };
+  }, [graph, mapReady, oneDirection, t]);
+
   // Preview playback (same simulation as the driving app).
   const tour = built?.tour ?? null;
   useEffect(() => {
@@ -1600,20 +1726,22 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
   }, [graph, selected, mainRoad, startNode, runBuild, planning, exploreVersion]);
 
   const handleClear = useCallback(() => {
-    if (selected.size === 0 && mainRoad.size === 0 && edits.drawn.length === 0 && planAreas.length === 0) return;
+    if (selected.size === 0 && mainRoad.size === 0 && edits.drawn.length === 0 && planAreas.length === 0
+      && Object.keys(oneDirection).length === 0) return;
     if (!window.confirm(t('Clear all selected streets, drawn streets, and areas?',
       'Rensa alla valda gator, ritade gator och områden?'))) return;
-    commit({
+      commit({
       edits: EMPTY_EDITS,
       graph: baseWays ? buildEditedGraph(baseWays, EMPTY_EDITS) : undefined,
       selected: new Set(),
       mainRoad: new Set(),
       connectorIds: new Set(),
+      oneDirection: {},
       startNode: null,
       planAreas: [],
     });
     setNotice(null);
-  }, [selected.size, mainRoad.size, edits.drawn.length, planAreas.length, baseWays, commit, t]);
+  }, [selected.size, mainRoad.size, edits.drawn.length, planAreas.length, oneDirection, baseWays, commit, t]);
 
   const applyGpxToEditor = useCallback(
     (
@@ -1636,15 +1764,19 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         const importedGraph = meta.editorEdits && base ? buildEditedGraph(base, meta.editorEdits) : g;
         const before = legacyGraph(base, meta.editorEdits ?? currentEdits, meta.streetGraphVersion);
         const steps = before ? remapManualRoute(before, importedGraph, meta.manualSteps, null)?.steps : meta.manualSteps;
-        const tour = steps ? buildManualTour(importedGraph, steps, mode) : null;
+        const tour = steps ? buildManualTour(
+          graphForOneDirection(importedGraph, parseOneDirectionMarks(meta.oneDirection)), steps, mode) : null;
         if (!tour || !steps) {
           setNotice(t('This GPX has manual steps that no longer match the map.',
             'Den här GPX-filen har manuella steg som inte längre stämmer med kartan.'));
           return;
         }
+        const importedMarks = parseOneDirectionMarks(meta.oneDirection);
+        const remappedMarks = importedGraph !== g ? remapOneDirectionMarks(g, importedGraph, importedMarks) : importedMarks;
         if (importedGraph !== g) commit({ graph: importedGraph, edits: meta.editorEdits,
           selected: inheritSelection(g, importedGraph, sel), mainRoad: inheritSelection(g, importedGraph, main),
-          connectorIds: inheritSelection(g, importedGraph, links) });
+          connectorIds: inheritSelection(g, importedGraph, links), oneDirection: remappedMarks });
+        else commit({ oneDirection: remappedMarks });
         setRouteMode('manual');
         setTool('drive');
         setPlowMode(mode);
@@ -1719,6 +1851,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         selected: new Set(selectedList),
         mainRoad: new Set(mainList),
         connectorIds: connectorSet,
+        oneDirection: parseOneDirectionMarks(meta.oneDirection),
         startNode: start,
         planAreas: meta.planAreas ?? [],
       });
@@ -1781,6 +1914,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
             setSelected(new Set());
             setMainRoad(new Set());
             setConnectorIds(new Set());
+            setOneDirection({});
             setPlanAreas([]);
             setManualSteps([]);
             setManualStart(null);
@@ -1859,13 +1993,16 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
     eraser: t('Drag over the part of a street you want to exclude.', 'Dra över den del av gatan som ska hoppas över.'),
     main: t('Click street segments to paint the pink main road. Painting replaces a blue selection. Double-click to mark a whole street.',
       'Klicka på delsträckor för att måla huvudvägen rosa. Målningen ersätter ett blått urval. Dubbelklicka för att markera hela gatan.'),
+    oneway: t('Click a street to mark one driving direction. Click again to reverse, and once more to clear.',
+      'Klicka på en gata för att markera en körriktning. Klicka igen för att vända och en gång till för att ta bort.'),
     area: t('Draw around a neighborhood. Reorder areas below.', 'Rita runt ett kvarter. Ändra ordning nedan.'),
     start: t('Click a selected street or drag the green start marker.',
       'Klicka på en vald gata eller dra den gröna startmarkören.'),
     drive: '',
   };
 
-  const tools: Array<[Tool, string, string]> = [
+  const tools: Array<[Tool, string, string | null]> = [
+    ['oneway', t('One direction', 'En riktning'), null],
     ['select', t('Select', 'Välj'), selectIcon],
     ['area', t('Area', 'Område'), areaIcon],
     ['pen', t('Pen', 'Penna'), penIcon],
@@ -1934,6 +2071,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
                   setSelected(new Set());
                   setMainRoad(new Set());
                   setConnectorIds(new Set());
+                  setOneDirection({});
                   setPlanAreas([]);
                   setManualSteps([]);
                   setManualStart(null);
@@ -1989,7 +2127,12 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
                 disabled={!graph} onClick={() => { setTool('pen'); setNotice(null); }}>
                 <img src={penIcon} alt="" />{t('Pen', 'Penna')}
               </button>
+              <button type="button" className={tool === 'oneway' ? 'active' : ''} aria-pressed={tool === 'oneway'}
+                disabled={!graph} onClick={() => { setTool('oneway'); setNotice(null); }}>
+                {t('One direction', 'En riktning')}
+              </button>
             </div>
+            {tool === 'oneway' && <p className="ui-notice" role="status">{toolHelp.oneway}</p>}
             {tool === 'pen' && <p className="ui-notice" role="status">{t(
               'Draw the missing road. Start or end the line on an existing street to connect it.',
               'Rita vägen som saknas. Börja eller sluta på en befintlig gata så att vägen ansluts.')}</p>}
@@ -2027,7 +2170,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
               disabled={!graph || !manualSteps.length}
               onClick={() => {
                 if (!graph) return;
-                const tour = buildManualTour(graph, manualSteps, plowMode);
+                const tour = buildManualTour(graphForOneDirection(graph, oneDirection), manualSteps, plowMode);
                 if (!tour) {
                   setNotice(t('A saved point no longer matches the map. Undo or clear the route.',
                     'En sparad punkt stämmer inte längre med kartan. Ångra eller rensa rutten.'));
@@ -2041,6 +2184,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
             <ul className="route-editor-legend ui-manual-legend">
               <li><span style={{ background: MANUAL_PATH_COLOR }} /> {t('One pass', 'En körning')}</li>
               <li><span style={{ background: MANUAL_REPEAT_COLOR }} /> {t('Two or more passes', 'Två körningar eller fler')}</li>
+              <li><span style={{ background: ONE_DIRECTION_COLOR }} /> {t('One-direction road', 'Väg i en riktning')}</li>
               <li><span style={{
                 background: GAP_COLOR, border: `2px solid ${GAP_STROKE_COLOR}`, borderRadius: '50%',
                 width: 12, height: 12, boxShadow: `0 0 0 2px ${GAP_LINE_COLOR}`,
@@ -2165,18 +2309,25 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
         <div className="ui-manual-heading">
           <h2 className="ui-section-header">{t('Map tools', 'Kartverktyg')}</h2>
         </div>
-        <div className="ui-segmented ui-editor-tools" role="tablist" aria-label={t('Tool', 'Verktyg')}>
+        <div className="ui-editor-tool-cluster" role="tablist" aria-label={t('Tool', 'Verktyg')}>
           {tools.map(([id, label, icon]) => (
             <button
               key={id}
               type="button"
               role="tab"
+              data-tool={id}
               aria-selected={tool === id}
               className={tool === id ? 'active' : ''}
               onClick={() => setTool(id)}
               disabled={!graph}
             >
-              <img src={icon} alt="" />{label}
+              {icon
+                ? <img src={icon} alt="" />
+                : <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 12h13" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+                    <path d="M13 6.5 20 12l-7 5.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>}
+              <span>{label}</span>
             </button>
           ))}
         </div>
@@ -2340,6 +2491,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
                     : streetsForBuild(selected, mainRoad).filter((id) => !exportConnectors.includes(id)),
                   connectorIds: exportConnectors,
                   mainRoadIds: routeMode === 'auto' ? [...mainRoad] : undefined,
+                  oneDirection,
                   planAreas: routeMode === 'auto' ? planAreas : undefined,
                   manualSteps: routeMode === 'manual' ? manualSteps : undefined,
                   editorEdits: routeMode === 'manual' && (edits.cuts.length || edits.drawn.length) ? edits : undefined,
@@ -2379,6 +2531,7 @@ export function RouteEditor({ onBack, onSaveRoute }: RouteEditorProps) {
           <li><span style={{ background: COVERAGE_COLORS[1] }} /> {t('Driven once', 'Körd en gång')}</li>
           <li><span style={{ background: COVERAGE_COLORS[2] }} /> {t('Driven twice', 'Körd två gånger')}</li>
           <li><span style={{ background: MAIN_VEIN_COLOR }} /> {t('Main road', 'Huvudväg')}</li>
+          <li><span style={{ background: ONE_DIRECTION_COLOR }} /> {t('One-direction road', 'Väg i en riktning')}</li>
           <li>
             <span
               style={{
